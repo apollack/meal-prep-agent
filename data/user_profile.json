@@ -1,0 +1,15 @@
+{
+  "user_id": "default",
+  "household_size": 2,
+  "dietary_focus": "low-carb",
+  "allergies": [
+    "peanuts"
+  ],
+  "target_daily_calories": 2000,
+  "preferred_cuisines": [
+    "Mediterranean",
+    "Mexican",
+    "Asian"
+  ],
+  "max_weeknight_prep_min": 30
+}

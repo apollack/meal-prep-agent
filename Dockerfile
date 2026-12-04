@@ -24,6 +24,7 @@ RUN useradd --create-home --uid 10001 appuser
 COPY ./pyproject.toml ./README.md ./uv.lock* ./
 
 COPY ./app ./app
+COPY --chown=appuser:appuser ./data ./data
 
 RUN uv sync --frozen
 

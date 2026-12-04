@@ -1,0 +1,482 @@
+[
+  {
+    "id": "rec_001",
+    "name": "Lemon Herb Grilled Salmon with Asparagus",
+    "description": "Wild-caught salmon fillets marinated in lemon, olive oil, and garlic, served alongside char-grilled asparagus spears.",
+    "cuisine": "Mediterranean",
+    "meal_type": "dinner",
+    "prep_time_min": 15,
+    "cook_time_min": 12,
+    "servings": 2,
+    "macros_per_serving": {
+      "calories": 460,
+      "protein_g": 42.0,
+      "carbs_g": 7.0,
+      "fat_g": 29.0,
+      "fiber_g": 3.5
+    },
+    "dietary_tags": ["low-carb", "high-protein", "gluten-free", "dairy-free", "pescatarian"],
+    "allergens": ["fish"],
+    "ingredients": [
+      {"name": "salmon fillets", "quantity": 340.0, "unit": "g", "aisle": "Meat & Seafood"},
+      {"name": "asparagus", "quantity": 250.0, "unit": "g", "aisle": "Produce"},
+      {"name": "olive oil", "quantity": 30.0, "unit": "ml", "aisle": "Spices & Condiments"},
+      {"name": "lemon", "quantity": 1.0, "unit": "whole", "aisle": "Produce"},
+      {"name": "garlic", "quantity": 3.0, "unit": "cloves", "aisle": "Produce"},
+      {"name": "fresh dill", "quantity": 15.0, "unit": "g", "aisle": "Produce"}
+    ],
+    "instructions": [
+      "Whisk olive oil, lemon juice, minced garlic, and chopped dill.",
+      "Coat salmon fillets and trimmed asparagus with marinade.",
+      "Grill salmon and asparagus over medium-high heat for 5-6 minutes per side."
+    ]
+  },
+  {
+    "id": "rec_002",
+    "name": "Mediterranean Chicken Shawarma Lettuce Bowls",
+    "description": "Warm spiced chicken thighs served over crisp romaine with cucumber, cherry tomatoes, and garlic Greek yogurt sauce.",
+    "cuisine": "Mediterranean",
+    "meal_type": "dinner",
+    "prep_time_min": 20,
+    "cook_time_min": 18,
+    "servings": 2,
+    "macros_per_serving": {
+      "calories": 430,
+      "protein_g": 39.0,
+      "carbs_g": 11.0,
+      "fat_g": 25.0,
+      "fiber_g": 3.0
+    },
+    "dietary_tags": ["low-carb", "high-protein", "gluten-free"],
+    "allergens": ["dairy"],
+    "ingredients": [
+      {"name": "boneless chicken thighs", "quantity": 350.0, "unit": "g", "aisle": "Meat & Seafood"},
+      {"name": "romaine hearts", "quantity": 2.0, "unit": "whole", "aisle": "Produce"},
+      {"name": "cherry tomatoes", "quantity": 150.0, "unit": "g", "aisle": "Produce"},
+      {"name": "cucumber", "quantity": 1.0, "unit": "whole", "aisle": "Produce"},
+      {"name": "greek yogurt", "quantity": 120.0, "unit": "g", "aisle": "Dairy & Eggs"},
+      {"name": "olive oil", "quantity": 20.0, "unit": "ml", "aisle": "Spices & Condiments"},
+      {"name": "cumin", "quantity": 6.0, "unit": "g", "aisle": "Spices & Condiments"},
+      {"name": "smoked paprika", "quantity": 5.0, "unit": "g", "aisle": "Spices & Condiments"},
+      {"name": "garlic", "quantity": 2.0, "unit": "cloves", "aisle": "Produce"}
+    ],
+    "instructions": [
+      "Toss chicken thighs with olive oil, cumin, smoked paprika, and half the minced garlic.",
+      "Sear chicken in a skillet for 8-9 minutes per side until golden and cooked through, then slice.",
+      "Stir remaining garlic into Greek yogurt and serve over chopped romaine, tomatoes, cucumber, and chicken."
+    ]
+  },
+  {
+    "id": "rec_003",
+    "name": "Thai Peanut Chicken Lettuce Wraps",
+    "description": "Savory ground chicken stir-fried with ginger and tossed in a creamy roasted peanut-tamari glaze inside crisp butter lettuce cups.",
+    "cuisine": "Thai",
+    "meal_type": "dinner",
+    "prep_time_min": 20,
+    "cook_time_min": 12,
+    "servings": 2,
+    "macros_per_serving": {
+      "calories": 490,
+      "protein_g": 38.0,
+      "carbs_g": 14.0,
+      "fat_g": 31.0,
+      "fiber_g": 4.0
+    },
+    "dietary_tags": ["low-carb", "high-protein", "dairy-free"],
+    "allergens": ["peanuts", "soy", "sesame"],
+    "ingredients": [
+      {"name": "ground chicken", "quantity": 340.0, "unit": "g", "aisle": "Meat & Seafood"},
+      {"name": "butter lettuce", "quantity": 1.0, "unit": "head", "aisle": "Produce"},
+      {"name": "creamy peanut butter", "quantity": 45.0, "unit": "g", "aisle": "Pantry & Dry Goods"},
+      {"name": "roasted peanuts", "quantity": 30.0, "unit": "g", "aisle": "Pantry & Dry Goods"},
+      {"name": "soy sauce", "quantity": 30.0, "unit": "ml", "aisle": "Spices & Condiments"},
+      {"name": "sesame oil", "quantity": 10.0, "unit": "ml", "aisle": "Spices & Condiments"},
+      {"name": "fresh ginger", "quantity": 15.0, "unit": "g", "aisle": "Produce"}
+    ],
+    "instructions": [
+      "Whisk peanut butter, soy sauce, sesame oil, and grated ginger with 2 tbsp warm water.",
+      "Brown ground chicken in a skillet until cooked through.",
+      "Fold in peanut sauce, spoon into butter lettuce leaves, and top with crushed peanuts."
+    ]
+  },
+  {
+    "id": "rec_004",
+    "name": "Spinach, Feta & Avocado Frittata",
+    "description": "Fluffy oven-baked frittata packed with baby spinach and tangy feta cheese, topped with sliced ripe avocado.",
+    "cuisine": "Mediterranean",
+    "meal_type": "breakfast",
+    "prep_time_min": 10,
+    "cook_time_min": 15,
+    "servings": 2,
+    "macros_per_serving": {
+      "calories": 390,
+      "protein_g": 23.0,
+      "carbs_g": 8.0,
+      "fat_g": 30.0,
+      "fiber_g": 4.5
+    },
+    "dietary_tags": ["low-carb", "keto", "vegetarian", "gluten-free"],
+    "allergens": ["eggs", "dairy"],
+    "ingredients": [
+      {"name": "eggs", "quantity": 5.0, "unit": "large", "aisle": "Dairy & Eggs"},
+      {"name": "spinach", "quantity": 100.0, "unit": "g", "aisle": "Produce"},
+      {"name": "feta cheese", "quantity": 60.0, "unit": "g", "aisle": "Dairy & Eggs"},
+      {"name": "avocado", "quantity": 1.0, "unit": "whole", "aisle": "Produce"},
+      {"name": "olive oil", "quantity": 15.0, "unit": "ml", "aisle": "Spices & Condiments"}
+    ],
+    "instructions": [
+      "Wilt spinach in olive oil in an oven-safe skillet.",
+      "Pour in whisked eggs, crumble feta on top, and bake at 190C for 12-15 minutes.",
+      "Slice and top with fresh avocado."
+    ]
+  },
+  {
+    "id": "rec_005",
+    "name": "Garlic Butter Shrimp & Zucchini Noodles",
+    "description": "Juicy jumbo shrimp sauteed in lemon garlic butter tossed over tender spiralized zucchini ribbons.",
+    "cuisine": "Italian",
+    "meal_type": "dinner",
+    "prep_time_min": 15,
+    "cook_time_min": 10,
+    "servings": 2,
+    "macros_per_serving": {
+      "calories": 360,
+      "protein_g": 34.0,
+      "carbs_g": 9.0,
+      "fat_g": 21.0,
+      "fiber_g": 2.5
+    },
+    "dietary_tags": ["low-carb", "keto", "high-protein", "gluten-free", "pescatarian"],
+    "allergens": ["shellfish", "dairy"],
+    "ingredients": [
+      {"name": "peeled jumbo shrimp", "quantity": 340.0, "unit": "g", "aisle": "Meat & Seafood"},
+      {"name": "zucchini", "quantity": 400.0, "unit": "g", "aisle": "Produce"},
+      {"name": "unsalted butter", "quantity": 30.0, "unit": "g", "aisle": "Dairy & Eggs"},
+      {"name": "garlic", "quantity": 4.0, "unit": "cloves", "aisle": "Produce"},
+      {"name": "lemon", "quantity": 1.0, "unit": "whole", "aisle": "Produce"},
+      {"name": "fresh parsley", "quantity": 15.0, "unit": "g", "aisle": "Produce"}
+    ],
+    "instructions": [
+      "Spiralize zucchini into noodles.",
+      "Saute garlic and shrimp in melted butter for 2-3 minutes per side.",
+      "Toss in zucchini noodles and lemon juice for 2 minutes until crisp-tender, then garnish with parsley."
+    ]
+  },
+  {
+    "id": "rec_006",
+    "name": "Chipotle Steak Fajita Cauliflower Rice Skillet",
+    "description": "Seared flank steak strips with charred bell peppers and onions over smoky cilantro-lime cauliflower rice.",
+    "cuisine": "Mexican",
+    "meal_type": "dinner",
+    "prep_time_min": 20,
+    "cook_time_min": 15,
+    "servings": 2,
+    "macros_per_serving": {
+      "calories": 470,
+      "protein_g": 41.0,
+      "carbs_g": 13.0,
+      "fat_g": 28.0,
+      "fiber_g": 5.0
+    },
+    "dietary_tags": ["low-carb", "high-protein", "gluten-free", "dairy-free", "paleo"],
+    "allergens": [],
+    "ingredients": [
+      {"name": "flank steak", "quantity": 340.0, "unit": "g", "aisle": "Meat & Seafood"},
+      {"name": "cauliflower rice", "quantity": 350.0, "unit": "g", "aisle": "Frozen"},
+      {"name": "red bell pepper", "quantity": 1.0, "unit": "whole", "aisle": "Produce"},
+      {"name": "yellow onion", "quantity": 1.0, "unit": "whole", "aisle": "Produce"},
+      {"name": "avocado", "quantity": 1.0, "unit": "whole", "aisle": "Produce"},
+      {"name": "olive oil", "quantity": 25.0, "unit": "ml", "aisle": "Spices & Condiments"},
+      {"name": "cumin", "quantity": 5.0, "unit": "g", "aisle": "Spices & Condiments"},
+      {"name": "smoked paprika", "quantity": 5.0, "unit": "g", "aisle": "Spices & Condiments"},
+      {"name": "lime", "quantity": 1.0, "unit": "whole", "aisle": "Produce"}
+    ],
+    "instructions": [
+      "Season sliced flank steak with cumin and smoked paprika; sear quickly over high heat and set aside.",
+      "Saute sliced bell pepper and onion in olive oil, then stir in cauliflower rice until tender.",
+      "Top with seared steak, lime juice, and sliced avocado."
+    ]
+  },
+  {
+    "id": "rec_007",
+    "name": "Spicy Peanut Tofu & Broccoli Stir-Fry",
+    "description": "Crispy pan-seared tofu cubes and steamed broccoli florets coated in a spicy chili-peanut sauce.",
+    "cuisine": "Asian",
+    "meal_type": "dinner",
+    "prep_time_min": 15,
+    "cook_time_min": 15,
+    "servings": 2,
+    "macros_per_serving": {
+      "calories": 440,
+      "protein_g": 24.0,
+      "carbs_g": 18.0,
+      "fat_g": 31.0,
+      "fiber_g": 6.0
+    },
+    "dietary_tags": ["vegetarian", "vegan", "dairy-free", "high-protein"],
+    "allergens": ["peanuts", "soy", "sesame"],
+    "ingredients": [
+      {"name": "extra-firm tofu", "quantity": 350.0, "unit": "g", "aisle": "Produce"},
+      {"name": "broccoli crowns", "quantity": 300.0, "unit": "g", "aisle": "Produce"},
+      {"name": "creamy peanut butter", "quantity": 50.0, "unit": "g", "aisle": "Pantry & Dry Goods"},
+      {"name": "soy sauce", "quantity": 30.0, "unit": "ml", "aisle": "Spices & Condiments"},
+      {"name": "sesame oil", "quantity": 15.0, "unit": "ml", "aisle": "Spices & Condiments"},
+      {"name": "garlic", "quantity": 2.0, "unit": "cloves", "aisle": "Produce"}
+    ],
+    "instructions": [
+      "Cube pressed tofu and pan-sear in sesame oil until crisp on all sides.",
+      "Steam broccoli florets for 4 minutes until bright green.",
+      "Whisk peanut butter, soy sauce, garlic, and warm water; toss with tofu and broccoli."
+    ]
+  },
+  {
+    "id": "rec_008",
+    "name": "Greek Yogurt Berry Almond Crunch Parfait",
+    "description": "Thick strained Greek yogurt layered with fresh raspberries, blackberries, and toasted sliced almonds.",
+    "cuisine": "Mediterranean",
+    "meal_type": "breakfast",
+    "prep_time_min": 10,
+    "cook_time_min": 0,
+    "servings": 2,
+    "macros_per_serving": {
+      "calories": 290,
+      "protein_g": 21.0,
+      "carbs_g": 14.0,
+      "fat_g": 16.0,
+      "fiber_g": 5.0
+    },
+    "dietary_tags": ["low-carb", "vegetarian", "gluten-free"],
+    "allergens": ["dairy", "tree-nuts"],
+    "ingredients": [
+      {"name": "greek yogurt", "quantity": 300.0, "unit": "g", "aisle": "Dairy & Eggs"},
+      {"name": "raspberries", "quantity": 120.0, "unit": "g", "aisle": "Produce"},
+      {"name": "sliced almonds", "quantity": 40.0, "unit": "g", "aisle": "Pantry & Dry Goods"},
+      {"name": "chia seeds", "quantity": 15.0, "unit": "g", "aisle": "Pantry & Dry Goods"}
+    ],
+    "instructions": [
+      "Divide Greek yogurt evenly between two bowls or jars.",
+      "Layer with washed raspberries, sliced almonds, and chia seeds."
+    ]
+  },
+  {
+    "id": "rec_009",
+    "name": "Herb-Roasted Turkey Stuffed Bell Peppers",
+    "description": "Sweet bell pepper halves filled with lean ground turkey, diced tomatoes, spinach, and Italian herbs.",
+    "cuisine": "American",
+    "meal_type": "dinner",
+    "prep_time_min": 25,
+    "cook_time_min": 30,
+    "servings": 4,
+    "macros_per_serving": {
+      "calories": 340,
+      "protein_g": 35.0,
+      "carbs_g": 12.0,
+      "fat_g": 16.0,
+      "fiber_g": 3.5
+    },
+    "dietary_tags": ["low-carb", "high-protein", "gluten-free", "dairy-free"],
+    "allergens": [],
+    "ingredients": [
+      {"name": "lean ground turkey", "quantity": 680.0, "unit": "g", "aisle": "Meat & Seafood"},
+      {"name": "green bell pepper", "quantity": 4.0, "unit": "whole", "aisle": "Produce"},
+      {"name": "diced tomatoes", "quantity": 400.0, "unit": "g", "aisle": "Pantry & Dry Goods"},
+      {"name": "spinach", "quantity": 120.0, "unit": "g", "aisle": "Produce"},
+      {"name": "olive oil", "quantity": 30.0, "unit": "ml", "aisle": "Spices & Condiments"},
+      {"name": "garlic", "quantity": 4.0, "unit": "cloves", "aisle": "Produce"}
+    ],
+    "instructions": [
+      "Halve and core bell peppers; brush with half the olive oil.",
+      "Brown ground turkey with garlic in remaining oil, then stir in diced tomatoes and spinach.",
+      "Spoon filling into pepper halves and bake at 190C for 30 minutes."
+    ]
+  },
+  {
+    "id": "rec_010",
+    "name": "Creamy Coconut Chickpea & Spinach Curry",
+    "description": "Fragrant Indian-style curry simmering chickpeas and baby spinach in coconut milk, tomatoes, and warm spices.",
+    "cuisine": "Indian",
+    "meal_type": "dinner",
+    "prep_time_min": 15,
+    "cook_time_min": 25,
+    "servings": 4,
+    "macros_per_serving": {
+      "calories": 420,
+      "protein_g": 13.0,
+      "carbs_g": 38.0,
+      "fat_g": 24.0,
+      "fiber_g": 9.0
+    },
+    "dietary_tags": ["vegetarian", "vegan", "gluten-free", "dairy-free"],
+    "allergens": [],
+    "ingredients": [
+      {"name": "canned chickpeas", "quantity": 480.0, "unit": "g", "aisle": "Pantry & Dry Goods"},
+      {"name": "coconut milk", "quantity": 400.0, "unit": "ml", "aisle": "Pantry & Dry Goods"},
+      {"name": "diced tomatoes", "quantity": 400.0, "unit": "g", "aisle": "Pantry & Dry Goods"},
+      {"name": "spinach", "quantity": 150.0, "unit": "g", "aisle": "Produce"},
+      {"name": "yellow onion", "quantity": 1.0, "unit": "whole", "aisle": "Produce"},
+      {"name": "garlic", "quantity": 4.0, "unit": "cloves", "aisle": "Produce"},
+      {"name": "cumin", "quantity": 8.0, "unit": "g", "aisle": "Spices & Condiments"}
+    ],
+    "instructions": [
+      "Saute diced onion, garlic, and cumin until fragrant.",
+      "Add drained chickpeas, diced tomatoes, and coconut milk; simmer 20 minutes.",
+      "Fold in baby spinach until wilted."
+    ]
+  },
+  {
+    "id": "rec_011",
+    "name": "Sesame Ginger Tuna Poke Cucumber Boats",
+    "description": "Sushi-grade ahi tuna tossed with tamari, toasted sesame oil, scallion, and avocado inside hollowed cucumber boats.",
+    "cuisine": "Japanese",
+    "meal_type": "lunch",
+    "prep_time_min": 15,
+    "cook_time_min": 0,
+    "servings": 2,
+    "macros_per_serving": {
+      "calories": 350,
+      "protein_g": 36.0,
+      "carbs_g": 9.0,
+      "fat_g": 19.0,
+      "fiber_g": 3.5
+    },
+    "dietary_tags": ["low-carb", "high-protein", "dairy-free", "pescatarian"],
+    "allergens": ["fish", "soy", "sesame"],
+    "ingredients": [
+      {"name": "sushi-grade ahi tuna", "quantity": 300.0, "unit": "g", "aisle": "Meat & Seafood"},
+      {"name": "cucumber", "quantity": 2.0, "unit": "whole", "aisle": "Produce"},
+      {"name": "avocado", "quantity": 1.0, "unit": "whole", "aisle": "Produce"},
+      {"name": "soy sauce", "quantity": 20.0, "unit": "ml", "aisle": "Spices & Condiments"},
+      {"name": "sesame oil", "quantity": 10.0, "unit": "ml", "aisle": "Spices & Condiments"},
+      {"name": "green onions", "quantity": 30.0, "unit": "g", "aisle": "Produce"}
+    ],
+    "instructions": [
+      "Dice tuna and avocado; toss gently with soy sauce, sesame oil, and sliced green onions.",
+      "Halve cucumbers lengthwise, scoop out seeds, and fill with tuna poke."
+    ]
+  },
+  {
+    "id": "rec_012",
+    "name": "Tuscan Garlic Herb Chicken Thighs with Spinach",
+    "description": "Pan-roasted chicken thighs braised in lemon-garlic chicken broth with sun-dried tomatoes and wilted baby spinach.",
+    "cuisine": "Italian",
+    "meal_type": "dinner",
+    "prep_time_min": 15,
+    "cook_time_min": 20,
+    "servings": 2,
+    "macros_per_serving": {
+      "calories": 440,
+      "protein_g": 40.0,
+      "carbs_g": 8.0,
+      "fat_g": 27.0,
+      "fiber_g": 2.5
+    },
+    "dietary_tags": ["low-carb", "keto", "high-protein", "gluten-free", "dairy-free"],
+    "allergens": [],
+    "ingredients": [
+      {"name": "boneless chicken thighs", "quantity": 360.0, "unit": "g", "aisle": "Meat & Seafood"},
+      {"name": "spinach", "quantity": 120.0, "unit": "g", "aisle": "Produce"},
+      {"name": "sun-dried tomatoes", "quantity": 40.0, "unit": "g", "aisle": "Pantry & Dry Goods"},
+      {"name": "chicken broth", "quantity": 180.0, "unit": "ml", "aisle": "Pantry & Dry Goods"},
+      {"name": "olive oil", "quantity": 20.0, "unit": "ml", "aisle": "Spices & Condiments"},
+      {"name": "garlic", "quantity": 4.0, "unit": "cloves", "aisle": "Produce"},
+      {"name": "lemon", "quantity": 1.0, "unit": "whole", "aisle": "Produce"}
+    ],
+    "instructions": [
+      "Sear seasoned chicken thighs in olive oil until golden on both sides.",
+      "Add minced garlic, sun-dried tomatoes, chicken broth, and lemon juice; simmer 10 minutes.",
+      "Stir in baby spinach until just wilted and serve."
+    ]
+  },
+  {
+    "id": "rec_013",
+    "name": "Peanut Butter Cacao Chia Protein Pudding",
+    "description": "Make-ahead chia pudding blended with natural peanut butter, unsweetened almond milk, and raw cacao.",
+    "cuisine": "American",
+    "meal_type": "snack",
+    "prep_time_min": 10,
+    "cook_time_min": 0,
+    "servings": 2,
+    "macros_per_serving": {
+      "calories": 310,
+      "protein_g": 12.0,
+      "carbs_g": 13.0,
+      "fat_g": 24.0,
+      "fiber_g": 8.0
+    },
+    "dietary_tags": ["low-carb", "vegetarian", "vegan", "gluten-free", "dairy-free"],
+    "allergens": ["peanuts"],
+    "ingredients": [
+      {"name": "chia seeds", "quantity": 50.0, "unit": "g", "aisle": "Pantry & Dry Goods"},
+      {"name": "creamy peanut butter", "quantity": 45.0, "unit": "g", "aisle": "Pantry & Dry Goods"},
+      {"name": "unsweetened soy-free oat beverage", "quantity": 250.0, "unit": "ml", "aisle": "Dairy & Eggs"},
+      {"name": "cacao powder", "quantity": 15.0, "unit": "g", "aisle": "Pantry & Dry Goods"}
+    ],
+    "instructions": [
+      "Whisk chia seeds, peanut butter, oat beverage, and cacao powder until smooth.",
+      "Chill for at least 2 hours until thickened."
+    ]
+  },
+  {
+    "id": "rec_014",
+    "name": "Slow-Braised Beef Barbacoa Cabbage Tacos",
+    "description": "Tender chuck roast slow-braised in chipotle, cumin, and lime, served in crisp purple cabbage leaves with cilantro.",
+    "cuisine": "Mexican",
+    "meal_type": "dinner",
+    "prep_time_min": 45,
+    "cook_time_min": 120,
+    "servings": 4,
+    "macros_per_serving": {
+      "calories": 480,
+      "protein_g": 44.0,
+      "carbs_g": 9.0,
+      "fat_g": 30.0,
+      "fiber_g": 3.0
+    },
+    "dietary_tags": ["low-carb", "keto", "high-protein", "gluten-free", "dairy-free"],
+    "allergens": [],
+    "ingredients": [
+      {"name": "beef chuck roast", "quantity": 800.0, "unit": "g", "aisle": "Meat & Seafood"},
+      {"name": "purple cabbage", "quantity": 1.0, "unit": "head", "aisle": "Produce"},
+      {"name": "chicken broth", "quantity": 250.0, "unit": "ml", "aisle": "Pantry & Dry Goods"},
+      {"name": "cumin", "quantity": 10.0, "unit": "g", "aisle": "Spices & Condiments"},
+      {"name": "garlic", "quantity": 5.0, "unit": "cloves", "aisle": "Produce"},
+      {"name": "lime", "quantity": 2.0, "unit": "whole", "aisle": "Produce"},
+      {"name": "fresh cilantro", "quantity": 20.0, "unit": "g", "aisle": "Produce"}
+    ],
+    "instructions": [
+      "Trim and cube beef chuck; sear in batches.",
+      "Braise slowly with broth, garlic, cumin, and lime juice for 2 hours until fork-tender, then shred.",
+      "Serve shredded barbacoa in cabbage leaf shells with chopped cilantro."
+    ]
+  },
+  {
+    "id": "rec_015",
+    "name": "Whole Wheat Caprese Pesto Panini",
+    "description": "Toasted whole wheat sourdough pressed with fresh mozzarella, vine-ripened tomatoes, and basil pine-nut pesto.",
+    "cuisine": "Italian",
+    "meal_type": "lunch",
+    "prep_time_min": 12,
+    "cook_time_min": 8,
+    "servings": 2,
+    "macros_per_serving": {
+      "calories": 520,
+      "protein_g": 22.0,
+      "carbs_g": 44.0,
+      "fat_g": 28.0,
+      "fiber_g": 6.0
+    },
+    "dietary_tags": ["vegetarian"],
+    "allergens": ["wheat", "dairy", "tree-nuts"],
+    "ingredients": [
+      {"name": "whole wheat sourdough bread", "quantity": 4.0, "unit": "slices", "aisle": "Bakery"},
+      {"name": "fresh mozzarella", "quantity": 150.0, "unit": "g", "aisle": "Dairy & Eggs"},
+      {"name": "roma tomatoes", "quantity": 2.0, "unit": "whole", "aisle": "Produce"},
+      {"name": "basil pine-nut pesto", "quantity": 45.0, "unit": "g", "aisle": "Spices & Condiments"},
+      {"name": "olive oil", "quantity": 10.0, "unit": "ml", "aisle": "Spices & Condiments"}
+    ],
+    "instructions": [
+      "Spread basil pesto onto bread slices and layer sliced mozzarella and tomatoes.",
+      "Brush outside with olive oil and press in a hot skillet until golden and melted."
+    ]
+  }
+]

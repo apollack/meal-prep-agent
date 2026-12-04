@@ -1,17 +1,25 @@
 {
   "eval_cases": [
     {
-      "eval_case_id": "hello_world_greeting",
+      "eval_case_id": "allergen_safe_low_carb_search",
       "prompt": {
         "role": "user",
-        "parts": [{"text": "Hello! Can you do a hello world check?"}]
+        "parts": [
+          {
+            "text": "Can you recommend two low-carb dinner options under 25 minutes of prep time? Remember I have a severe peanut allergy."
+          }
+        ]
       }
     },
     {
-      "eval_case_id": "greeting_and_multi_meal_ideas",
+      "eval_case_id": "meal_plan_macros_and_grocery_list",
       "prompt": {
         "role": "user",
-        "parts": [{"text": "Hi! Say hello and give me one quick meal prep idea each for breakfast and lunch."}]
+        "parts": [
+          {
+            "text": "Plan two low-carb dinners for my household of 2 (safe for peanut allergy), calculate our nutrition summary, and generate an aisle-organized grocery list after checking what's already in my pantry."
+          }
+        ]
       }
     }
   ]

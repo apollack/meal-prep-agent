@@ -1,4 +1,4 @@
-# Meal Prep Agent
+# Meal Prep Agent — Concierge Meal Planner
 
 A synthetic meal planning agent built for the AI in 5 Days course using [Google ADK for Python](https://adk.dev/) and managed with [`agents-cli`](https://google.github.io/agents-cli/).
 
@@ -7,12 +7,17 @@ A synthetic meal planning agent built for the AI in 5 Days course using [Google 
 ```text
 meal-prep-agent/
 ├── app/
-│   ├── agent.py          # Defines root_agent ("meal_prep_agent") and ADK App ("app")
-│   ├── tools.py          # Defines the baseline hello_world() tool
+│   ├── agent.py          # Concierge Meal Planner root_agent ("meal_prep_agent"), memory callbacks, and ADK App ("app")
+│   ├── models.py         # Pydantic v2 models (IngredientItem, MacroNutrients, Recipe, PantryItem, UserProfile, MealPlan, GroceryItem)
+│   ├── tools.py          # 5 ADK tools: search_recipes, check_pantry_inventory, calculate_nutrition_summary, generate_grocery_list, save_user_preferences
 │   ├── fast_api_app.py   # FastAPI + A2A + Agent Runtime Playground routes
 │   └── app_utils/        # Managed session, artifact, A2A, and Reasoning Engine adapters
-├── deployment/terraform/ # Single-project Terraform for Agent Runtime
-├── tests/                # Unit, integration, and LLM-as-judge eval suites
+├── data/
+│   ├── recipes.json      # 15 synthetic recipes with macros, dietary tags, allergens, and aisle-tagged ingredients
+│   ├── pantry.json       # Sample household pantry inventory
+│   └── user_profile.json # Default user profile (household size 2, low-carb focus, peanut allergy)
+├── deployment/terraform/ # Single-project Terraform for Agent Runtime (us-central1)
+├── tests/                # Unit, integration/E2E, and LLM-as-judge eval suites
 ├── agents-cli-manifest.yaml
 ├── Dockerfile
 └── pyproject.toml
@@ -30,16 +35,15 @@ meal-prep-agent/
 
 3. **Run a single prompt in the CLI:**
    ```bash
-   agents-cli run "Hello! Can you run a hello world check?"
+   agents-cli run "Recommend 2 low-carb dinners under 25 minutes and build a grocery list for my household of 2."
    ```
 
 4. **Start the local Playground UI:**
    ```bash
-   agents-cli playground
+   agents-cli playground --host 0.0.0.0 --port 8080
    ```
-   *(Pass `--host 0.0.0.0` if connecting from outside a remote container/VM.)*
 
-5. **Run tests & evaluations:**
+5. **Run tests, lint, & evaluations:**
    ```bash
    uv run pytest tests/unit tests/integration
    agents-cli lint
@@ -48,16 +52,7 @@ meal-prep-agent/
 
 ## Deploy to Agent Runtime
 
-1. **Dry-run preflight & Google Cloud checks:**
-   ```bash
-   agents-cli deploy --dry-run
-   ```
-
-2. **Deploy to Agent Runtime:**
-   ```bash
-   agents-cli deploy --project <YOUR_PROJECT_ID>
-   ```
-   Once deployed (`framework: google-adk`), the agent is available both in the **Google Cloud Console Playground** (Agent Runtime) and via CLI:
-   ```bash
-   agents-cli run --url <AGENT_RUNTIME_URL> --mode adk "Hello!"
-   ```
+```bash
+agents-cli deploy --dry-run --project <YOUR_PROJECT_ID>
+agents-cli deploy --project <YOUR_PROJECT_ID>
+```

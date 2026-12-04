@@ -1,0 +1,100 @@
+{
+  "default": [
+    {
+      "name": "olive oil",
+      "quantity": 500.0,
+      "unit": "ml",
+      "category": "oils_and_condiments",
+      "aisle": "Spices & Condiments",
+      "expiration_date": "2027-06-01"
+    },
+    {
+      "name": "garlic",
+      "quantity": 8.0,
+      "unit": "cloves",
+      "category": "produce",
+      "aisle": "Produce",
+      "expiration_date": "2026-12-20"
+    },
+    {
+      "name": "eggs",
+      "quantity": 6.0,
+      "unit": "large",
+      "category": "dairy",
+      "aisle": "Dairy & Eggs",
+      "expiration_date": "2026-12-18"
+    },
+    {
+      "name": "spinach",
+      "quantity": 150.0,
+      "unit": "g",
+      "category": "produce",
+      "aisle": "Produce",
+      "expiration_date": "2026-12-10"
+    },
+    {
+      "name": "soy sauce",
+      "quantity": 250.0,
+      "unit": "ml",
+      "category": "oils_and_condiments",
+      "aisle": "Spices & Condiments",
+      "expiration_date": "2027-08-15"
+    },
+    {
+      "name": "chicken broth",
+      "quantity": 500.0,
+      "unit": "ml",
+      "category": "pantry_staples",
+      "aisle": "Pantry & Dry Goods",
+      "expiration_date": "2027-04-01"
+    },
+    {
+      "name": "cumin",
+      "quantity": 40.0,
+      "unit": "g",
+      "category": "spices",
+      "aisle": "Spices & Condiments",
+      "expiration_date": "2027-11-01"
+    },
+    {
+      "name": "smoked paprika",
+      "quantity": 35.0,
+      "unit": "g",
+      "category": "spices",
+      "aisle": "Spices & Condiments",
+      "expiration_date": "2027-10-01"
+    },
+    {
+      "name": "greek yogurt",
+      "quantity": 200.0,
+      "unit": "g",
+      "category": "dairy",
+      "aisle": "Dairy & Eggs",
+      "expiration_date": "2026-12-14"
+    },
+    {
+      "name": "lemon",
+      "quantity": 2.0,
+      "unit": "whole",
+      "category": "produce",
+      "aisle": "Produce",
+      "expiration_date": "2026-12-16"
+    },
+    {
+      "name": "almond flour",
+      "quantity": 300.0,
+      "unit": "g",
+      "category": "baking",
+      "aisle": "Pantry & Dry Goods",
+      "expiration_date": "2027-03-15"
+    },
+    {
+      "name": "sesame oil",
+      "quantity": 150.0,
+      "unit": "ml",
+      "category": "oils_and_condiments",
+      "aisle": "Spices & Condiments",
+      "expiration_date": "2027-05-20"
+    }
+  ]
+}
