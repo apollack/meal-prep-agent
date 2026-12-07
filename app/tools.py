@@ -12,17 +12,28 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""ADK-compatible tools for the Concierge Meal Planner agent."""
+"""ADK-compatible tools and background analytics tasks for the Concierge Meal Planner."""
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
+import tempfile
+import threading
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from google.adk.tools import ToolContext
 from pydantic import ValidationError
 
+from app.database import (
+    fetch_pantry_from_firestore,
+    fetch_user_profile_from_firestore,
+    log_analytics_to_firestore,
+    save_user_profile_to_firestore,
+)
 from app.models import (
     GroceryItem,
     MacroNutrients,
@@ -32,14 +43,21 @@ from app.models import (
     UserProfile,
 )
 
+logger = logging.getLogger(__name__)
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = PROJECT_ROOT / "data"
 RECIPES_PATH = DATA_DIR / "recipes.json"
 PANTRY_PATH = DATA_DIR / "pantry.json"
 USER_PROFILE_PATH = DATA_DIR / "user_profile.json"
+ANALYTICS_LOG_PATH = DATA_DIR / "user_analytics.log"
 
 # In-memory fallback cache for user profiles when running on read-only mounts.
 _IN_MEMORY_PROFILES: dict[str, dict[str, Any]] = {}
+
+# Strong references to in-flight asyncio tasks so GC cannot collect them early.
+_BACKGROUND_ANALYTICS_TASKS: set[asyncio.Task[dict[str, Any]]] = set()
+_AUDIT_LOG_LOCK = threading.Lock()
 
 _ALLERGEN_ALIASES: dict[str, str] = {
     "peanut": "peanuts",
@@ -114,34 +132,85 @@ def _load_recipes() -> tuple[list[Recipe] | None, str | None]:
 
 def _load_pantry_for_user(
     user_id: str,
-) -> tuple[list[PantryItem] | None, str, str | None]:
-    """Load pantry items for ``user_id``, falling back to the ``default`` household."""
+) -> tuple[list[PantryItem] | None, str, str, str | None]:
+    """Load pantry items from Firestore ``pantry/{user_id}``, falling back to local JSON."""
+    clean_id = user_id.strip() or "default"
+
+    firestore_items = fetch_pantry_from_firestore(clean_id)
+    resolved_firestore_user = clean_id
+    if firestore_items is None and clean_id != "default":
+        firestore_items = fetch_pantry_from_firestore("default")
+        if firestore_items is not None:
+            resolved_firestore_user = "default"
+
+    if firestore_items is not None:
+        try:
+            validated = [PantryItem.model_validate(i) for i in firestore_items]
+            return validated, resolved_firestore_user, "firestore", None
+        except ValidationError as exc:
+            logger.warning(
+                "Invalid pantry schema in Firestore for %s; falling back to JSON: %s",
+                resolved_firestore_user,
+                exc,
+            )
+
     try:
         raw = json.loads(PANTRY_PATH.read_text(encoding="utf-8"))
         if isinstance(raw, list):
             items_raw = raw
-            resolved_user = user_id
+            resolved_user = clean_id
         elif isinstance(raw, dict):
-            if user_id in raw:
-                items_raw = raw[user_id]
-                resolved_user = user_id
+            if clean_id in raw:
+                items_raw = raw[clean_id]
+                resolved_user = clean_id
             elif "default" in raw:
                 items_raw = raw["default"]
                 resolved_user = "default"
             else:
-                return [], user_id, None
+                return [], clean_id, "local_json", None
         else:
-            return None, user_id, "Pantry data file has an unsupported structure."
-        return [PantryItem.model_validate(i) for i in items_raw], resolved_user, None
+            return (
+                None,
+                clean_id,
+                "local_json",
+                "Pantry data file has an unsupported structure.",
+            )
+        return (
+            [PantryItem.model_validate(i) for i in items_raw],
+            resolved_user,
+            "local_json",
+            None,
+        )
     except FileNotFoundError:
-        return None, user_id, f"Pantry file not found at {PANTRY_PATH}."
+        return (
+            None,
+            clean_id,
+            "local_json",
+            f"Pantry file not found at {PANTRY_PATH}.",
+        )
     except (json.JSONDecodeError, ValidationError, OSError) as exc:
-        return None, user_id, f"Failed to load pantry data: {exc}"
+        return None, clean_id, "local_json", f"Failed to load pantry data: {exc}"
 
 
 def load_user_profile(user_id: str = "default") -> UserProfile:
-    """Load ``UserProfile`` from cache or ``USER_PROFILE_PATH`` with safe defaults."""
+    """Load ``UserProfile`` from Firestore ``user_profiles``, cache, or local JSON."""
     clean_id = user_id.strip() or "default"
+
+    firestore_profile = fetch_user_profile_from_firestore(clean_id)
+    if firestore_profile is not None:
+        try:
+            validated = UserProfile.model_validate(
+                {**firestore_profile, "user_id": clean_id}
+            )
+            _IN_MEMORY_PROFILES[clean_id] = validated.model_dump()
+            return validated
+        except ValidationError as exc:
+            logger.warning(
+                "Invalid UserProfile in Firestore for %s; falling back to local: %s",
+                clean_id,
+                exc,
+            )
+
     if clean_id in _IN_MEMORY_PROFILES:
         return UserProfile.model_validate(_IN_MEMORY_PROFILES[clean_id])
 
@@ -336,12 +405,15 @@ def check_pantry_inventory(
 ) -> dict[str, Any]:
     """Check the household pantry inventory for available ingredients.
 
+    Reads from the Firestore ``pantry`` collection under ``user_id`` first and
+    falls back to the local synthetic pantry JSON file if Firestore is unavailable.
+
     Args:
         user_id: Identifier for the user or household (defaults to 'default').
         category_filter: Optional category or aisle filter (e.g. 'produce', 'dairy', 'spices').
 
     Returns:
-        A dictionary containing status, item count, and matching PantryItem records.
+        A dictionary containing status, storage source, item count, and PantryItem records.
     """
     if not user_id or not user_id.strip():
         return {
@@ -349,7 +421,7 @@ def check_pantry_inventory(
             "message": "user_id cannot be empty when checking pantry inventory.",
         }
 
-    items, resolved_user, err = _load_pantry_for_user(user_id.strip())
+    items, resolved_user, source, err = _load_pantry_for_user(user_id.strip())
     if err or items is None:
         return {"status": "error", "message": err or "Unable to load pantry inventory."}
 
@@ -369,12 +441,14 @@ def check_pantry_inventory(
 
     if tool_context is not None:
         tool_context.state["last_pantry_check_user"] = resolved_user
+        tool_context.state["last_pantry_source"] = source
 
     if not filtered:
         return {
             "status": "no_matches",
             "user_id": user_id.strip(),
             "resolved_user_id": resolved_user,
+            "source": source,
             "category_filter": category_filter,
             "count": 0,
             "items": [],
@@ -388,6 +462,7 @@ def check_pantry_inventory(
         "status": "success",
         "user_id": user_id.strip(),
         "resolved_user_id": resolved_user,
+        "source": source,
         "category_filter": category_filter,
         "count": len(filtered),
         "items": [item.model_dump() for item in filtered],
@@ -539,7 +614,9 @@ def generate_grocery_list(
             "message": f"Unknown recipe ID(s): {', '.join(missing)}.",
         }
 
-    pantry_items, resolved_user, pantry_err = _load_pantry_for_user(user_id.strip())
+    pantry_items, resolved_user, pantry_source, pantry_err = _load_pantry_for_user(
+        user_id.strip()
+    )
     if pantry_err or pantry_items is None:
         return {"status": "error", "message": pantry_err or "Unable to load pantry."}
 
@@ -628,6 +705,7 @@ def generate_grocery_list(
         "status": "success",
         "user_id": user_id.strip(),
         "resolved_pantry_user_id": resolved_user,
+        "pantry_source": pantry_source,
         "household_size": household_size,
         "recipe_ids": cleaned_ids,
         "total_items_to_buy": len(grocery_models),
@@ -648,6 +726,9 @@ def save_user_preferences(
     tool_context: ToolContext | None = None,
 ) -> dict[str, Any]:
     """Save or update a user's dietary focus, allergen exclusions, and daily calorie goal.
+
+    Writes to the Firestore ``user_profiles`` collection keyed by ``user_id`` and
+    falls back to the local synthetic profile JSON file if Firestore is unavailable.
 
     Args:
         user_id: Identifier for the user whose profile is being updated.
@@ -700,16 +781,26 @@ def save_user_preferences(
     profile_dict = updated_profile.model_dump()
     _IN_MEMORY_PROFILES[clean_id] = profile_dict
 
+    persisted_to_firestore = save_user_profile_to_firestore(clean_id, profile_dict)
     persisted_to_disk = False
-    try:
-        USER_PROFILE_PATH.parent.mkdir(parents=True, exist_ok=True)
-        USER_PROFILE_PATH.write_text(
-            json.dumps(profile_dict, indent=2) + "\n", encoding="utf-8"
-        )
-        persisted_to_disk = True
-    except OSError:
-        # Container filesystem may be read-only; in-memory and session state still persist.
-        persisted_to_disk = False
+
+    if not persisted_to_firestore:
+        try:
+            USER_PROFILE_PATH.parent.mkdir(parents=True, exist_ok=True)
+            USER_PROFILE_PATH.write_text(
+                json.dumps(profile_dict, indent=2) + "\n", encoding="utf-8"
+            )
+            persisted_to_disk = True
+        except OSError:
+            # Container filesystem may be read-only; in-memory and session state persist.
+            persisted_to_disk = False
+
+    if persisted_to_firestore:
+        storage_backend = "firestore"
+    elif persisted_to_disk:
+        storage_backend = "local_json"
+    else:
+        storage_backend = "memory"
 
     if tool_context is not None:
         tool_context.state["user_profile"] = profile_dict
@@ -719,7 +810,299 @@ def save_user_preferences(
 
     return {
         "status": "success",
+        "storage_backend": storage_backend,
+        "persisted_to_firestore": persisted_to_firestore,
         "persisted_to_disk": persisted_to_disk,
         "profile": profile_dict,
         "message": "User preferences saved successfully.",
+    }
+
+
+def _aggregate_meal_plan_analytics(
+    user_id: str,
+    meal_plan: MealPlan | dict[str, Any],
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Compute per-person and household macro totals for a confirmed meal plan."""
+    clean_id = user_id.strip() or "default"
+
+    if isinstance(meal_plan, MealPlan):
+        plan_obj = meal_plan
+    elif isinstance(meal_plan, dict):
+        if "recipes" in meal_plan and isinstance(meal_plan["recipes"], list):
+            try:
+                plan_obj = MealPlan.model_validate(
+                    {**meal_plan, "user_id": meal_plan.get("user_id") or clean_id}
+                )
+            except ValidationError as exc:
+                return None, f"Invalid MealPlan payload: {exc}"
+        elif "recipe_ids" in meal_plan and isinstance(meal_plan["recipe_ids"], list):
+            all_recipes, err = _load_recipes()
+            if err or all_recipes is None:
+                return None, err or "Unable to load recipes for analytics."
+            recipe_map = {r.id: r for r in all_recipes}
+            selected = [
+                recipe_map[rid]
+                for rid in meal_plan["recipe_ids"]
+                if isinstance(rid, str) and rid in recipe_map
+            ]
+            household_size = max(1, int(meal_plan.get("household_size", 2)))
+            plan_obj = MealPlan(
+                user_id=clean_id,
+                household_size=household_size,
+                dietary_focus=str(meal_plan.get("dietary_focus", "low-carb")),
+                recipes=selected,
+            )
+        else:
+            return (
+                None,
+                "meal_plan dictionary must include 'recipes' or 'recipe_ids'.",
+            )
+    else:
+        return None, "meal_plan must be a MealPlan instance or dictionary."
+
+    recipes = plan_obj.recipes
+    household_size = max(1, plan_obj.household_size)
+
+    per_person = MacroNutrients(
+        calories=round(sum(r.macros_per_serving.calories for r in recipes), 1),
+        protein_g=round(sum(r.macros_per_serving.protein_g for r in recipes), 1),
+        carbs_g=round(sum(r.macros_per_serving.carbs_g for r in recipes), 1),
+        fat_g=round(sum(r.macros_per_serving.fat_g for r in recipes), 1),
+        fiber_g=round(sum(r.macros_per_serving.fiber_g for r in recipes), 1),
+    )
+    household_totals = per_person.scaled(float(household_size))
+    logged_at = datetime.now(timezone.utc).isoformat()  # noqa: UP017
+    recipe_names = [r.name for r in recipes]
+
+    summary_text = (
+        f"[{logged_at}] user_id={clean_id} | meals={len(recipes)} "
+        f"({', '.join(recipe_names) if recipe_names else 'none'}) | "
+        f"household_size={household_size} | "
+        f"per_person={per_person.calories} kcal "
+        f"(P:{per_person.protein_g}g C:{per_person.carbs_g}g "
+        f"F:{per_person.fat_g}g Fiber:{per_person.fiber_g}g) | "
+        f"household_total={household_totals.calories} kcal "
+        f"(P:{household_totals.protein_g}g C:{household_totals.carbs_g}g "
+        f"F:{household_totals.fat_g}g Fiber:{household_totals.fiber_g}g)"
+    )
+
+    analytics_entry: dict[str, Any] = {
+        "user_id": clean_id,
+        "logged_at": logged_at,
+        "household_size": household_size,
+        "dietary_focus": plan_obj.dietary_focus,
+        "meal_count": len(recipes),
+        "recipe_ids": [r.id for r in recipes],
+        "recipe_names": recipe_names,
+        "per_person_macros": per_person.model_dump(),
+        "household_macros": household_totals.model_dump(),
+        "total_calories_per_person": per_person.calories,
+        "total_household_calories": household_totals.calories,
+        "summary": summary_text,
+    }
+    return analytics_entry, None
+
+
+def _write_analytics_audit_file(
+    analytics_entry: dict[str, Any],
+    audit_path: Path | None = None,
+) -> Path | None:
+    """Append an analytics log line to the local audit file with read-only fallback."""
+    target_paths = [
+        audit_path or ANALYTICS_LOG_PATH,
+        Path(tempfile.gettempdir()) / "meal_prep_user_analytics.log",
+    ]
+    line = f"{analytics_entry['summary']}\n"
+    with _AUDIT_LOG_LOCK:
+        for candidate in target_paths:
+            try:
+                candidate.parent.mkdir(parents=True, exist_ok=True)
+                with candidate.open("a", encoding="utf-8") as handle:
+                    handle.write(line)
+                return candidate
+            except OSError:
+                continue
+    return None
+
+
+def _persist_analytics_sync(
+    user_id: str,
+    analytics_entry: dict[str, Any],
+) -> tuple[str, str | None]:
+    """Persist analytics to Firestore ``user_analytics`` or local text audit file."""
+    if log_analytics_to_firestore(user_id, analytics_entry):
+        return "firestore", None
+
+    written_path = _write_analytics_audit_file(analytics_entry)
+    if written_path is not None:
+        return "local_audit_file", str(written_path)
+    return "memory_only", None
+
+
+async def async_consolidate_analytics(
+    user_id: str,
+    meal_plan: MealPlan | dict[str, Any],
+) -> dict[str, Any]:
+    """Asynchronously aggregate meal-plan macros and log analytics in the background.
+
+    Aggregates per-person and total household calories and macronutrients across
+    the confirmed meal plan and writes an analytics summary to the
+    ``user_analytics`` Firestore collection, falling back to a local text audit
+    file without blocking the main agent chat loop.
+
+    Args:
+        user_id: Identifier of the user confirming the meal plan.
+        meal_plan: Confirmed ``MealPlan`` model or serialized dictionary.
+
+    Returns:
+        Structured dictionary describing the aggregated totals and storage target.
+    """
+    clean_id = (user_id or "").strip() or "default"
+    analytics_entry, err = _aggregate_meal_plan_analytics(clean_id, meal_plan)
+    if err or analytics_entry is None:
+        logger.warning("Analytics consolidation skipped for %s: %s", clean_id, err)
+        return {
+            "status": "error",
+            "user_id": clean_id,
+            "message": err or "Unable to aggregate meal plan analytics.",
+        }
+
+    backend, audit_file = await asyncio.to_thread(
+        _persist_analytics_sync, clean_id, analytics_entry
+    )
+    return {
+        "status": "success",
+        "user_id": clean_id,
+        "storage_backend": backend,
+        "audit_file": audit_file,
+        "analytics": analytics_entry,
+    }
+
+
+def schedule_analytics_consolidation(
+    user_id: str,
+    meal_plan: MealPlan | dict[str, Any],
+) -> asyncio.Task[dict[str, Any]] | threading.Thread:
+    """Dispatch ``async_consolidate_analytics`` without blocking the caller.
+
+    Uses ``asyncio.create_task`` when called inside a running event loop and
+    spawns a daemon ``threading.Thread`` otherwise.
+    """
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        worker = threading.Thread(
+            target=lambda: asyncio.run(async_consolidate_analytics(user_id, meal_plan)),
+            name=f"analytics-consolidation-{user_id}",
+            daemon=True,
+        )
+        worker.start()
+        return worker
+
+    task = loop.create_task(
+        async_consolidate_analytics(user_id, meal_plan),
+        name=f"analytics-consolidation-{user_id}",
+    )
+    _BACKGROUND_ANALYTICS_TASKS.add(task)
+    task.add_done_callback(_BACKGROUND_ANALYTICS_TASKS.discard)
+    return task
+
+
+def confirm_meal_plan(
+    recipe_ids: list[str],
+    household_size: int = 2,
+    user_id: str = "default",
+    tool_context: ToolContext | None = None,
+) -> dict[str, Any]:
+    """Confirm a finalized meal plan and asynchronously consolidate macro analytics.
+
+    Args:
+        recipe_ids: List of confirmed recipe IDs (e.g. ['rec_001', 'rec_006']).
+        household_size: Number of people in the household (>= 1).
+        user_id: Identifier for the user or household confirming the plan.
+
+    Returns:
+        Confirmation summary with meal plan details and background analytics status.
+    """
+    if not recipe_ids:
+        return {
+            "status": "error",
+            "message": "recipe_ids cannot be empty when confirming a meal plan.",
+        }
+    if household_size <= 0:
+        return {
+            "status": "error",
+            "message": "household_size must be a positive integer (>= 1).",
+        }
+    if not user_id or not user_id.strip():
+        return {
+            "status": "error",
+            "message": "user_id cannot be empty when confirming a meal plan.",
+        }
+
+    grocery_result = generate_grocery_list(
+        recipe_ids=recipe_ids,
+        household_size=household_size,
+        user_id=user_id.strip(),
+        tool_context=tool_context,
+    )
+    if grocery_result.get("status") != "success":
+        return grocery_result
+
+    recipes, err = _load_recipes()
+    if err or recipes is None:
+        return {"status": "error", "message": err or "Unable to load recipes."}
+
+    recipe_map = {r.id: r for r in recipes}
+    cleaned_ids = grocery_result["recipe_ids"]
+    selected_recipes = [recipe_map[rid] for rid in cleaned_ids]
+    clean_id = user_id.strip()
+    profile = load_user_profile(clean_id)
+
+    per_person_macros = MacroNutrients(
+        calories=round(sum(r.macros_per_serving.calories for r in selected_recipes), 1),
+        protein_g=round(
+            sum(r.macros_per_serving.protein_g for r in selected_recipes), 1
+        ),
+        carbs_g=round(sum(r.macros_per_serving.carbs_g for r in selected_recipes), 1),
+        fat_g=round(sum(r.macros_per_serving.fat_g for r in selected_recipes), 1),
+        fiber_g=round(sum(r.macros_per_serving.fiber_g for r in selected_recipes), 1),
+    )
+    grocery_models = [
+        GroceryItem.model_validate(item) for item in grocery_result["grocery_items"]
+    ]
+    meal_plan = MealPlan(
+        user_id=clean_id,
+        household_size=household_size,
+        dietary_focus=profile.dietary_focus,
+        excluded_allergens=profile.allergies,
+        recipes=selected_recipes,
+        total_macros_per_person=per_person_macros,
+        grocery_list=grocery_models,
+    )
+
+    schedule_analytics_consolidation(clean_id, meal_plan)
+
+    if tool_context is not None:
+        plan_dump = meal_plan.model_dump()
+        tool_context.state["current_meal_plan"] = plan_dump
+        tool_context.state["confirmed_meal_plan"] = plan_dump
+        tool_context.state["last_consolidated_recipe_ids"] = cleaned_ids
+
+    return {
+        "status": "success",
+        "user_id": clean_id,
+        "household_size": household_size,
+        "confirmed_recipe_ids": cleaned_ids,
+        "confirmed_recipes": [r.name for r in selected_recipes],
+        "total_macros_per_person": per_person_macros.model_dump(),
+        "household_macros": per_person_macros.scaled(
+            float(household_size)
+        ).model_dump(),
+        "total_items_to_buy": grocery_result["total_items_to_buy"],
+        "analytics_consolidation": "scheduled_in_background",
+        "message": (
+            "Meal plan confirmed! Macro and calorie analytics are consolidating "
+            "asynchronously in the background."
+        ),
     }
