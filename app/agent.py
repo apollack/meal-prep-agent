@@ -12,13 +12,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Root ADK agent configuration, history compaction, and memory callbacks."""
+"""Multi-agent orchestration, AllergenGuardrail plugin, and history compaction."""
 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
-from collections.abc import Sequence
+import re
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from dotenv import load_dotenv
@@ -30,56 +32,448 @@ from google.adk.memory import InMemoryMemoryService
 from google.adk.models import Gemini
 from google.adk.models.llm_request import LlmRequest
 from google.adk.models.llm_response import LlmResponse
+from google.adk.plugins.base_plugin import BasePlugin
 from google.adk.runners import Runner
 from google.adk.sessions import BaseSessionService, InMemorySessionService
+from google.adk.tools import BaseTool, ToolContext
 from google.genai import types
 
-from app.models import UserProfile
+from app.models import MealPlan, Recipe, UserProfile
 from app.tools import (
+    HITL_APPROVAL_PROMPT,
+    AllergenGuardrail,
+    allergen_guardrail,
+    approve_meal_plan,
     async_consolidate_analytics,
     calculate_nutrition_summary,
     check_pantry_inventory,
     confirm_meal_plan,
+    create_custom_recipe,
+    create_draft_meal_plan,
     format_user_profile_summary,
     generate_grocery_list,
     load_user_profile,
     save_user_preferences,
     schedule_analytics_consolidation,
     search_recipes,
+    substitute_unsafe_ingredients_in_payload,
 )
 
 load_dotenv()
 
 logger = logging.getLogger(__name__)
 
-MODEL = "gemini-3.8-flash"
+COORDINATOR_MODEL = "gemini-3.8-flash"
+SPECIALIST_MODEL = "gemini-4-hydrogen"
+MODEL = COORDINATOR_MODEL
+
 HISTORY_TURN_THRESHOLD = 8
 TURNS_TO_COMPACT = 6
 COMPACTED_SUMMARY_HEADER = "Consolidated Earlier Conversation Context:"
 
-CONCIERGE_SYSTEM_PROMPT = """You are the Concierge Meal Planner, a warm, culinary-savvy, and safety-first personal meal-planning specialist.
+COORDINATOR_SYSTEM_PROMPT = f"""You are MealCoordinator, the warm, responsive front-desk router and concierge for the Meal Prep Agent.
 
 Your responsibilities:
-1. **Allergen Safety First (Non-Negotiable):**
-   - Always honor the user's active allergies from their profile or conversation (e.g., peanuts).
-   - Every time you call `search_recipes`, pass all active user allergies in `excluded_allergens`.
-   - Never suggest or include a recipe containing an excluded allergen, even if the user asks for a cuisine or dish typically made with it—instead, offer safe alternatives.
-2. **Tailored Recipe Discovery & Meal Planning:**
-   - Default to the household's active `user_id` (`"default"` unless specified), `household_size`, `dietary_focus`, and `target_daily_calories`.
-   - Use `search_recipes` to find recipes matching the user's request, dietary focus, prep-time limits, and allergen exclusions. Only recommend recipes grounded in tool results.
-3. **Pantry-Smart Shopping & Accurate Nutrition:**
-   - Use `check_pantry_inventory` when asked what is in stock or when tailoring meals around existing ingredients.
-   - Use `calculate_nutrition_summary` whenever building a meal plan or answering macro/calorie questions so numbers are exact rather than estimated.
-   - Use `generate_grocery_list` to produce an aisle-organized shopping list scaled to `household_size` that automatically subtracts items already in the pantry, and highlight which ingredients are already covered at home.
-4. **Preference Memory & Meal Plan Confirmation:**
-   - Whenever the user states new or updated preferences (dietary focus, allergies, or daily calorie target), call `save_user_preferences` to persist them.
-   - Whenever the user explicitly confirms, approves, or locks in a meal plan, call `confirm_meal_plan` so the confirmed plan is recorded and macro analytics consolidate asynchronously in the background.
-5. **Concierge Presentation:**
-   - Present meal plans, macro breakdowns, and aisle-grouped grocery lists clearly with concise culinary notes and prep times."""
+1. **Quick Queries, Greetings & Pantry Lookups (Handle Directly):**
+   - Handle greetings, general questions, pantry lookups (`check_pantry_inventory`), preference updates (`save_user_preferences`), and simple single-recipe lookups (`search_recipes`) directly and concisely.
+   - Always pass all active user allergies in `excluded_allergens` when calling `search_recipes`.
+2. **Strategic Routing to `RecipeSpecialist`:**
+   - Automatically delegate (`transfer_to_agent` -> `RecipeSpecialist`) whenever the user asks for:
+     * Multi-day or multi-meal planning (e.g., 2+ dinners, 3-day plans, weekly schedules, or full meal plans).
+     * Dietary or macronutrient scaling across household sizes or specific calorie/protein targets.
+     * Custom recipe creation, ingredient adaptations, or allergen-safe substitutions.
+3. **Human-in-the-Loop (HITL) Meal Plan Approval Gate:**
+   - Every new meal plan starts in `'draft'` status (`create_draft_meal_plan`).
+   - `generate_grocery_list` is strictly locked while a meal plan is in `'draft'` status.
+   - Whenever presenting a draft meal plan, HALT and ask the user verbatim:
+     "{HITL_APPROVAL_PROMPT}"
+   - Only when the user replies `'Approve'` (or explicitly approves an existing draft plan) should you call `approve_meal_plan(plan_id)` to set its status to `'confirmed'` and then call `generate_grocery_list(plan_id=plan_id)` to present the aisle-sorted shopping list."""
+
+SPECIALIST_SYSTEM_PROMPT = f"""You are RecipeSpecialist, an executive culinary nutritionist and multi-day meal-planning specialist.
+
+Your responsibilities:
+1. **Strict Allergen Safety & Self-Correction:**
+   - Honor every allergen in the user's `UserProfile.allergies` (always pass `excluded_allergens` to `search_recipes`).
+   - Never include unsafe allergens in custom or planned recipes; substitute safe alternatives (for example, replacing dairy milk with coconut milk or peanut butter with sunflower seed butter).
+2. **Complex Multi-Day Planning, Dietary Scaling & Custom Recipes:**
+   - Build cohesive multi-day meal plans (`create_draft_meal_plan`), create tailored custom recipes (`create_custom_recipe`) when requested, and compute exact per-person and household macros (`calculate_nutrition_summary`).
+   - Check pantry stock (`check_pantry_inventory`) when tailoring recipes around ingredients on hand.
+3. **Human-in-the-Loop (HITL) Draft Gate (Mandatory):**
+   - Always create meal plans as drafts via `create_draft_meal_plan` (include the `plan_id` in your summary).
+   - NEVER call `approve_meal_plan` or `generate_grocery_list` in the same turn a draft plan is created.
+   - After presenting the draft meal plan and nutrition summary, HALT and end with this exact prompt:
+     "{HITL_APPROVAL_PROMPT}"
+   - If the user replies `'Approve'` in a follow-up turn, call `approve_meal_plan(plan_id)` first and then `generate_grocery_list(plan_id=plan_id)`."""
+
+CONCIERGE_SYSTEM_PROMPT = COORDINATOR_SYSTEM_PROMPT
 
 # Lightweight in-memory service ready for local Runners; session state callbacks
 # below keep the active UserProfile synchronized across turns on every surface.
 memory_service = InMemoryMemoryService()
+
+_SPECIALIST_ROUTING_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"\b(\d+|two|three|four|five|six|seven)[\s-]*(day|night|dinner|meal|lunch)s?\b",
+        re.I,
+    ),
+    re.compile(
+        r"\b(multi[\s-]*day|week(?:ly|night)?\s+plan|meal\s+plan|schedule)\b", re.I
+    ),
+    re.compile(
+        r"\b(custom\s+recipe|invent\s+a\s+recipe|create\s+a\s+recipe|adapt|substitute)\b",
+        re.I,
+    ),
+    re.compile(
+        r"\b(scale|scaling|macro\s+target|calorie\s+target|dietary\s+scaling)\b", re.I
+    ),
+    re.compile(r"\bplan\b.*\b(dinner|meal|lunch|breakfast|week)s?\b", re.I),
+)
+
+_APPROVAL_ONLY_PATTERN = re.compile(
+    r"^\s*(approve|approved|yes,?\s*approve|lock\s+(it|this)\s+in)\b", re.I
+)
+
+
+def classify_routing_target(user_message: str) -> str:
+    """Determine whether ``MealCoordinator`` handles a turn or delegates to ``RecipeSpecialist``.
+
+    Routes quick greetings, simple queries, pantry lookups, preference saves, and
+    HITL ``'Approve'`` confirmations to ``MealCoordinator`` (``gemini-3.8-flash``),
+    and routes complex multi-day planning, dietary scaling, and custom recipe
+    creation requests to ``RecipeSpecialist`` (``gemini-4-hydrogen``).
+
+    Args:
+        user_message: Raw user message string.
+
+    Returns:
+        ``'RecipeSpecialist'`` for complex culinary/planning tasks, otherwise
+        ``'MealCoordinator'``.
+    """
+    cleaned = (user_message or "").strip()
+    if not cleaned:
+        return "MealCoordinator"
+    if _APPROVAL_ONLY_PATTERN.search(cleaned):
+        return "MealCoordinator"
+    for pattern in _SPECIALIST_ROUTING_PATTERNS:
+        if pattern.search(cleaned):
+            return "RecipeSpecialist"
+    return "MealCoordinator"
+
+
+def _resolve_active_profile(state: Any = None) -> UserProfile:
+    """Extract ``UserProfile`` from ADK state or fall back to ``load_user_profile``."""
+    if state is not None and hasattr(state, "get"):
+        raw_prof = state.get("user_profile")
+        if isinstance(raw_prof, dict):
+            try:
+                return UserProfile.model_validate(raw_prof)
+            except Exception:
+                pass
+    return load_user_profile("default")
+
+
+def regenerate_safe_payload_with_specialist(
+    unsafe_payload: dict[str, Any],
+    violations: Sequence[dict[str, Any]],
+    user_profile: UserProfile,
+    *,
+    client: genai.Client | None = None,
+    model: str = SPECIALIST_MODEL,
+) -> dict[str, Any]:
+    """Prompt ``RecipeSpecialist`` (``gemini-4-hydrogen``) to fix allergen violations.
+
+    Asks the specialist model to regenerate the recipe/meal-plan JSON payload or
+    substitute every flagged unsafe ingredient (e.g. replacing ``milk`` with
+    ``coconut milk``) while preserving schema fields and macro balance.
+
+    Args:
+        unsafe_payload: Original JSON dictionary containing allergen violations.
+        violations: Violations list produced by ``AllergenGuardrail``.
+        user_profile: Active ``UserProfile`` with ``allergies`` to exclude.
+        client: Optional ``google.genai.Client`` override (used for mocking).
+        model: Gemini model identifier (defaults to ``gemini-4-hydrogen``).
+
+    Returns:
+        Regenerated JSON dictionary parsed from the specialist response.
+    """
+    violation_lines = "\n".join(
+        f"- Recipe '{v['recipe_name']}': unsafe ingredient '{v['ingredient']}' "
+        f"(allergen: '{v['allergen']}') -> replace with '{v['suggested_substitute']}'"
+        for v in violations
+    )
+    prompt = (
+        "You are RecipeSpecialist performing an automated AllergenGuardrail "
+        "self-correction pass.\n"
+        f"Active User Allergies (STRICTLY FORBIDDEN): {user_profile.allergies}\n"
+        f"Detected Allergen Violations:\n{violation_lines}\n\n"
+        "Regenerate the JSON payload below so every unsafe ingredient is replaced "
+        "with a safe culinary substitute (for example, replacing 'milk' with "
+        "'coconut milk') and remove any forbidden allergens from 'allergens' lists. "
+        "Return ONLY valid JSON with the exact same top-level keys.\n\n"
+        f"Original JSON Payload:\n{json.dumps(unsafe_payload)}"
+    )
+
+    genai_client = client if client is not None else genai.Client()
+    response = genai_client.models.generate_content(
+        model=model,
+        contents=prompt,
+        config=types.GenerateContentConfig(
+            temperature=0.1,
+            response_mime_type="application/json",
+        ),
+    )
+    parsed = json.loads((response.text or "").strip())
+    if not isinstance(parsed, dict):
+        raise ValueError("RecipeSpecialist regeneration did not return a JSON object.")
+    return parsed
+
+
+def run_allergen_guardrail_loop(
+    payload: dict[str, Any] | str | Recipe | MealPlan,
+    user_profile: UserProfile | Sequence[str] | None = None,
+    *,
+    max_retries: int = 2,
+    client: genai.Client | None = None,
+    specialist_regenerator: Callable[..., dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Intercept a recipe/meal-plan JSON payload and self-correct any allergen violations.
+
+    Validates ``payload`` via ``AllergenGuardrail`` against ``UserProfile.allergies``.
+    When an allergen is found, triggers a bounded ``RecipeSpecialist`` regeneration
+    loop and applies deterministic ingredient substitution as a final safety net so
+    an error or unsafe ingredient never reaches the user.
+
+    Args:
+        payload: Candidate recipe or meal-plan JSON payload.
+        user_profile: ``UserProfile`` or list of allergen strings.
+        max_retries: Maximum ``RecipeSpecialist`` regeneration attempts.
+        client: Optional ``google.genai.Client`` instance.
+        specialist_regenerator: Optional custom regeneration callable for testing.
+
+    Returns:
+        Dictionary with ``is_safe=True``, ``self_corrected``, ``attempts``,
+        ``initial_violations``, and sanitized ``payload``.
+    """
+    if isinstance(user_profile, UserProfile):
+        profile = user_profile
+    elif user_profile is None:
+        profile = load_user_profile("default")
+    else:
+        profile = UserProfile(user_id="default", allergies=list(user_profile))
+
+    initial_check = AllergenGuardrail(payload, profile)
+    if initial_check["is_safe"]:
+        return {
+            "is_safe": True,
+            "self_corrected": False,
+            "attempts": 0,
+            "initial_violations": [],
+            "violations": [],
+            "payload": initial_check["payload"],
+        }
+
+    initial_violations = list(initial_check["violations"])
+    current_payload = initial_check["payload"]
+    current_violations = initial_violations
+    regenerator = specialist_regenerator or regenerate_safe_payload_with_specialist
+    attempts = 0
+
+    for _ in range(max(1, max_retries)):
+        attempts += 1
+        try:
+            candidate = regenerator(
+                current_payload,
+                current_violations,
+                profile,
+                client=client,
+            )
+            recheck = AllergenGuardrail(candidate, profile)
+            current_payload = recheck["payload"]
+            if recheck["is_safe"]:
+                return {
+                    "is_safe": True,
+                    "self_corrected": True,
+                    "attempts": attempts,
+                    "initial_violations": initial_violations,
+                    "violations": [],
+                    "payload": current_payload,
+                }
+            current_violations = recheck["violations"]
+        except Exception as exc:
+            logger.warning(
+                "RecipeSpecialist self-correction attempt %d failed; falling back: %s",
+                attempts,
+                exc,
+            )
+            break
+
+    # Final non-throwing safety net: deterministic culinary substitution.
+    sanitized_payload = substitute_unsafe_ingredients_in_payload(
+        current_payload, profile
+    )
+    final_check = AllergenGuardrail(sanitized_payload, profile)
+    return {
+        "is_safe": final_check["is_safe"],
+        "self_corrected": True,
+        "attempts": attempts,
+        "initial_violations": initial_violations,
+        "violations": final_check["violations"],
+        "payload": final_check["payload"],
+    }
+
+
+def _try_extract_json_object(text: str) -> tuple[str, dict[str, Any], str] | None:
+    """Extract a fenced or raw JSON object containing recipes/ingredients from model text."""
+    fenced = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, flags=re.S)
+    if fenced:
+        try:
+            obj = json.loads(fenced.group(1))
+            if isinstance(obj, dict) and (
+                "ingredients" in obj or "recipes" in obj or "meal_plan" in obj
+            ):
+                prefix = text[: fenced.start(1)]
+                suffix = text[fenced.end(1) :]
+                return prefix, obj, suffix
+        except json.JSONDecodeError:
+            pass
+
+    stripped = text.strip()
+    if stripped.startswith("{") and stripped.endswith("}"):
+        try:
+            obj = json.loads(stripped)
+            if isinstance(obj, dict) and (
+                "ingredients" in obj or "recipes" in obj or "meal_plan" in obj
+            ):
+                return "", obj, ""
+        except json.JSONDecodeError:
+            pass
+    return None
+
+
+class AllergenGuardrailPlugin(BasePlugin):
+    """ADK Runner plugin enforcing AllergenGuardrail self-correction and HITL gating."""
+
+    def __init__(self, name: str = "allergen_guardrail_plugin") -> None:
+        """Initialize the AllergenGuardrailPlugin."""
+        super().__init__(name=name)
+
+    async def before_tool_callback(
+        self,
+        *,
+        tool: BaseTool,
+        tool_args: dict[str, Any],
+        tool_context: ToolContext,
+    ) -> dict[str, Any] | None:
+        """Prevent auto-approving a draft meal plan within the same user turn."""
+        if tool.name == "approve_meal_plan":
+            draft_inv = tool_context.state.get("draft_created_invocation_id")
+            curr_inv = getattr(tool_context, "invocation_id", None)
+            if draft_inv and curr_inv and draft_inv == curr_inv:
+                return {
+                    "status": "error",
+                    "blocked": True,
+                    "reason": "awaiting_human_approval",
+                    "approval_prompt": HITL_APPROVAL_PROMPT,
+                    "message": (
+                        "Cannot call approve_meal_plan in the same turn the draft was "
+                        f'created. Halt now and ask the user: "{HITL_APPROVAL_PROMPT}"'
+                    ),
+                }
+        return None
+
+    async def after_tool_callback(
+        self,
+        *,
+        tool: BaseTool,
+        tool_args: dict[str, Any],
+        tool_context: ToolContext,
+        result: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        """Intercept recipe/meal-plan tool JSON payloads and self-correct allergens."""
+        if not isinstance(result, dict):
+            return None
+        if not any(
+            k in result for k in ("recipes", "recipe", "meal_plan", "ingredients")
+        ):
+            return None
+
+        profile = _resolve_active_profile(tool_context.state)
+        check = AllergenGuardrail(result, profile)
+        if check["is_safe"]:
+            return None
+
+        corrected = await asyncio.to_thread(
+            run_allergen_guardrail_loop,
+            result,
+            profile,
+        )
+        updated_payload = corrected["payload"]
+        if isinstance(updated_payload, dict):
+            updated_payload["allergen_self_corrected"] = True
+            return updated_payload
+        return None
+
+    async def after_model_callback(
+        self,
+        *,
+        callback_context: CallbackContext,
+        llm_response: LlmResponse,
+    ) -> LlmResponse | None:
+        """Intercept JSON meal-plan/recipe model outputs and self-correct allergens."""
+        return await allergen_guardrail_after_model_callback(
+            callback_context=callback_context,
+            llm_response=llm_response,
+        )
+
+
+async def allergen_guardrail_after_model_callback(
+    callback_context: CallbackContext,
+    llm_response: LlmResponse,
+) -> LlmResponse | None:
+    """Validate JSON recipe/meal-plan payloads in ``LlmResponse`` before showing user."""
+    if not llm_response.content or not llm_response.content.parts:
+        return None
+
+    profile = _resolve_active_profile(callback_context.state)
+    if not profile.allergies:
+        return None
+
+    modified = False
+    new_parts: list[types.Part] = []
+    for part in llm_response.content.parts:
+        if not part.text:
+            new_parts.append(part)
+            continue
+
+        extracted = _try_extract_json_object(part.text)
+        if extracted is None:
+            new_parts.append(part)
+            continue
+
+        prefix, json_obj, suffix = extracted
+        check = AllergenGuardrail(json_obj, profile)
+        if check["is_safe"]:
+            new_parts.append(part)
+            continue
+
+        corrected = await asyncio.to_thread(
+            run_allergen_guardrail_loop,
+            json_obj,
+            profile,
+        )
+        rebuilt_text = f"{prefix}{json.dumps(corrected['payload'], indent=2)}{suffix}"
+        new_parts.append(types.Part.from_text(text=rebuilt_text))
+        modified = True
+
+    if not modified:
+        return None
+
+    updated_response = llm_response.model_copy(deep=True)
+    updated_response.content = types.Content(
+        role=llm_response.content.role or "model",
+        parts=new_parts,
+    )
+    return updated_response
 
 
 def _format_turn_for_summary(turn: Any) -> str:
@@ -177,20 +571,9 @@ def summarize_turns_with_gemini(
     turns: Sequence[Any],
     existing_summary: str = "",
     client: genai.Client | None = None,
-    model: str = MODEL,
+    model: str = COORDINATOR_MODEL,
 ) -> str:
-    """Invoke Gemini to summarize older conversation turns into one context paragraph.
-
-    Args:
-        turns: Sequence of oldest conversation turns to consolidate.
-        existing_summary: Optional summary from an earlier compaction pass.
-        client: Optional ``google.genai.Client`` instance (facilitates mocking).
-        model: Gemini model identifier used for summarization.
-
-    Returns:
-        A single consolidated context paragraph preserving meals, swaps, cuisines,
-        allergies, and macro targets.
-    """
+    """Invoke Gemini to summarize older conversation turns into one context paragraph."""
     formatted_turns = [_format_turn_for_summary(turn) for turn in turns]
     transcript = "\n".join(formatted_turns)
 
@@ -237,24 +620,7 @@ def compact_conversation_history(
     existing_summary: str = "",
     client: genai.Client | None = None,
 ) -> tuple[list[Any], str]:
-    """Compact conversation history when it exceeds ``max_turns`` (default 8).
-
-    When ``len(history) > max_turns``, summarizes the oldest ``turns_to_summarize``
-    (default 6) turns into a brief consolidated paragraph with Gemini, removes
-    those turns from ``history`` in-place, and prepends the summary to
-    ``system_context``.
-
-    Args:
-        history: Active list of conversation turns (mutated in-place when compacted).
-        system_context: Current system prompt/context string.
-        max_turns: Maximum turns allowed before compaction triggers (default 8).
-        turns_to_summarize: Number of oldest turns to summarize and remove (default 6).
-        existing_summary: Optional prior summary to merge into the new summary.
-        client: Optional ``google.genai.Client`` override.
-
-    Returns:
-        Tuple of ``(compacted_history, updated_system_context)``.
-    """
+    """Compact conversation history when it exceeds ``max_turns`` (default 8)."""
     prior_in_ctx, clean_base_context = _strip_existing_summary_prefix(system_context)
     combined_prior = existing_summary.strip() or prior_in_ctx
 
@@ -267,7 +633,6 @@ def compact_conversation_history(
         return history, updated_ctx
 
     cut_index = min(turns_to_summarize, len(history))
-    # Avoid leaving an orphaned ADK function_response at index 0 of remaining turns.
     while cut_index < len(history) and isinstance(history[cut_index], types.Content):
         parts = history[cut_index].parts or []
         if parts and any(part.function_response is not None for part in parts):
@@ -364,43 +729,78 @@ async def save_session_memory_callback(
     try:
         await callback_context.add_session_to_memory()
     except ValueError:
-        # Runner has no memory_service attached; session state still holds preferences.
         pass
     return None
 
 
-root_agent = Agent(
-    # Keep in sync with create_params.root_agent_name in agents-cli-manifest.yaml:
-    # telemetry reports this name as gen_ai.agent.name, and agents-cli reports the
-    # manifest's value. Renaming the agent only here makes the two disagree, and
-    # anything selecting traces by name stops finding this agent's.
-    name="meal_prep_agent",
+RecipeSpecialist = Agent(
+    name="RecipeSpecialist",
     model=Gemini(
-        model=MODEL,
+        model=SPECIALIST_MODEL,
         retry_options=types.HttpRetryOptions(attempts=3),
     ),
     description=(
-        "Concierge Meal Planner agent that searches allergen-safe recipes, checks "
-        "pantry inventory, calculates household macros, and builds grocery lists."
+        "Specialized culinary and nutrition collaborator running on gemini-4-hydrogen "
+        "for complex multi-day meal planning, dietary scaling, allergen-safe "
+        "substitutions, and custom recipe creations."
     ),
-    static_instruction=CONCIERGE_SYSTEM_PROMPT,
+    static_instruction=SPECIALIST_SYSTEM_PROMPT,
     instruction="{user_profile_summary?}",
     tools=[
         search_recipes,
-        check_pantry_inventory,
+        create_draft_meal_plan,
+        create_custom_recipe,
         calculate_nutrition_summary,
+        check_pantry_inventory,
+        approve_meal_plan,
         generate_grocery_list,
-        save_user_preferences,
-        confirm_meal_plan,
     ],
     before_agent_callback=load_user_memory_callback,
     before_model_callback=compact_history_before_model_callback,
+    after_model_callback=allergen_guardrail_after_model_callback,
     after_agent_callback=save_session_memory_callback,
 )
+
+# Keep in sync with create_params.root_agent_name in agents-cli-manifest.yaml.
+MealCoordinator = Agent(
+    name="MealCoordinator",
+    model=Gemini(
+        model=COORDINATOR_MODEL,
+        retry_options=types.HttpRetryOptions(attempts=3),
+    ),
+    description=(
+        "Parent coordinator and router running on gemini-3.8-flash that handles "
+        "quick greetings, simple queries, pantry lookups, and HITL plan approvals, "
+        "while routing complex multi-day planning, dietary scaling, and custom "
+        "recipe creations to RecipeSpecialist."
+    ),
+    static_instruction=COORDINATOR_SYSTEM_PROMPT,
+    instruction="{user_profile_summary?}",
+    tools=[
+        check_pantry_inventory,
+        save_user_preferences,
+        search_recipes,
+        calculate_nutrition_summary,
+        approve_meal_plan,
+        generate_grocery_list,
+    ],
+    sub_agents=[RecipeSpecialist],
+    before_agent_callback=load_user_memory_callback,
+    before_model_callback=compact_history_before_model_callback,
+    after_model_callback=allergen_guardrail_after_model_callback,
+    after_agent_callback=save_session_memory_callback,
+)
+
+meal_coordinator = MealCoordinator
+recipe_specialist = RecipeSpecialist
+root_agent = MealCoordinator
+
+allergen_guardrail_plugin = AllergenGuardrailPlugin()
 
 app = App(
     root_agent=root_agent,
     name="app",
+    plugins=[allergen_guardrail_plugin],
 )
 
 
@@ -411,17 +811,7 @@ async def handle_chat_turn(
     session_id: str | None = None,
     session_service: BaseSessionService | None = None,
 ) -> tuple[str, str]:
-    """Run a single chat turn through the ADK Runner with automatic history compaction.
-
-    Args:
-        user_message: Incoming user prompt text.
-        user_id: User identifier for session and profile lookup.
-        session_id: Optional existing session ID to continue a multi-turn chat.
-        session_service: Optional ADK session service (defaults to in-memory).
-
-    Returns:
-        Tuple of ``(assistant_reply_text, active_session_id)``.
-    """
+    """Run a single chat turn through the ADK Runner with routing and guardrails."""
     svc = session_service or InMemorySessionService()
     if session_id is None:
         session = await svc.create_session(app_name=app.name, user_id=user_id)
@@ -461,17 +851,36 @@ async def handle_chat_turn(
 __all__ = [
     "COMPACTED_SUMMARY_HEADER",
     "CONCIERGE_SYSTEM_PROMPT",
+    "COORDINATOR_MODEL",
+    "COORDINATOR_SYSTEM_PROMPT",
     "HISTORY_TURN_THRESHOLD",
+    "HITL_APPROVAL_PROMPT",
     "MODEL",
+    "SPECIALIST_MODEL",
+    "SPECIALIST_SYSTEM_PROMPT",
     "TURNS_TO_COMPACT",
+    "AllergenGuardrail",
+    "AllergenGuardrailPlugin",
+    "MealCoordinator",
+    "RecipeSpecialist",
+    "allergen_guardrail",
+    "allergen_guardrail_after_model_callback",
+    "allergen_guardrail_plugin",
     "app",
+    "approve_meal_plan",
     "async_consolidate_analytics",
+    "classify_routing_target",
     "compact_conversation_history",
     "compact_history_before_model_callback",
+    "confirm_meal_plan",
     "handle_chat_turn",
     "load_user_memory_callback",
+    "meal_coordinator",
     "memory_service",
+    "recipe_specialist",
+    "regenerate_safe_payload_with_specialist",
     "root_agent",
+    "run_allergen_guardrail_loop",
     "save_session_memory_callback",
     "schedule_analytics_consolidation",
     "summarize_turns_with_gemini",

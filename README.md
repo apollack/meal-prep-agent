@@ -7,10 +7,10 @@ A synthetic meal planning agent built for the AI in 5 Days course using [Google 
 ```text
 meal-prep-agent/
 ├── app/
-│   ├── agent.py          # Concierge Meal Planner root_agent, history compaction (>8 turns), memory callbacks, and ADK App
-│   ├── database.py       # ADC-backed Firestore client & helpers (pantry, user_profiles, user_analytics) with timeouts
-│   ├── models.py         # Pydantic v2 models (IngredientItem, MacroNutrients, Recipe, PantryItem, UserProfile, MealPlan, GroceryItem)
-│   ├── tools.py          # ADK tools + Firestore/JSON fallback + non-blocking async_consolidate_analytics
+│   ├── agent.py          # MealCoordinator (gemini-3.8-flash), RecipeSpecialist (gemini-4-hydrogen), AllergenGuardrailPlugin, & compaction
+│   ├── database.py       # ADC-backed Firestore client & helpers (pantry, user_profiles, meal_plans, user_analytics)
+│   ├── models.py         # Pydantic v2 models (MealPlan with default status='draft', Recipe, UserProfile, GroceryItem, etc.)
+│   ├── tools.py          # ADK tools, AllergenGuardrail, HITL approve_meal_plan gate, & async_consolidate_analytics
 │   ├── fast_api_app.py   # FastAPI + A2A + Agent Runtime Playground routes
 │   └── app_utils/        # Managed session, artifact, A2A, and Reasoning Engine adapters
 ├── data/

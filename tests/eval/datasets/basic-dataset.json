@@ -12,12 +12,12 @@
       }
     },
     {
-      "eval_case_id": "meal_plan_macros_and_grocery_list",
+      "eval_case_id": "multi_day_draft_plan_and_hitl_gate",
       "prompt": {
         "role": "user",
         "parts": [
           {
-            "text": "Plan two low-carb dinners for my household of 2 (safe for peanut allergy), calculate our nutrition summary, and generate an aisle-organized grocery list after checking what's already in my pantry."
+            "text": "Create a 3-day low-carb dinner meal plan scaled for my household of 2 (safe for my severe peanut allergy) and calculate our nutrition summary."
           }
         ]
       }

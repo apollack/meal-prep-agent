@@ -14,8 +14,8 @@
 
 """Firestore persistence helpers using Application Default Credentials (ADC).
 
-Provides read/write access to ``pantry``, ``user_profiles``, and
-``user_analytics`` collections with bounded timeouts and graceful fallback
+Provides read/write access to ``pantry``, ``user_profiles``, ``meal_plans``,
+and ``user_analytics`` collections with bounded timeouts and graceful fallback
 signaling when credentials are unavailable or Firestore is unreachable.
 """
 
@@ -35,6 +35,7 @@ logger = logging.getLogger(__name__)
 
 PANTRY_COLLECTION = "pantry"
 USER_PROFILES_COLLECTION = "user_profiles"
+MEAL_PLANS_COLLECTION = "meal_plans"
 USER_ANALYTICS_COLLECTION = "user_analytics"
 
 DEFAULT_FIRESTORE_TIMEOUT = float(os.environ.get("FIRESTORE_TIMEOUT_SECONDS", "5.0"))
@@ -308,6 +309,167 @@ def save_user_profile_to_firestore(
     except Exception as exc:
         logger.warning(
             "Unexpected error writing user_profiles/%s to Firestore: %s",
+            clean_id,
+            exc,
+        )
+        return False
+
+
+def fetch_meal_plan_from_firestore(
+    plan_id: str,
+    timeout: float = DEFAULT_FIRESTORE_TIMEOUT,
+) -> dict[str, Any] | None:
+    """Fetch a meal plan document from ``meal_plans`` keyed by ``plan_id``.
+
+    Args:
+        plan_id: Meal plan identifier serving as the Firestore document ID.
+        timeout: Maximum seconds to wait for the Firestore RPC.
+
+    Returns:
+        MealPlan dictionary if found in Firestore, else ``None``.
+    """
+    clean_id = plan_id.strip()
+    if not clean_id:
+        return None
+
+    client = get_firestore_client()
+    if client is None:
+        return None
+
+    try:
+        doc_ref = client.collection(MEAL_PLANS_COLLECTION).document(clean_id)
+        snapshot = doc_ref.get(timeout=timeout)
+        if not snapshot.exists:
+            return None
+        data = snapshot.to_dict()
+        return data if isinstance(data, dict) else None
+    except (
+        auth_exceptions.GoogleAuthError,
+        gcp_exceptions.GoogleAPICallError,
+        gcp_exceptions.RetryError,
+        TimeoutError,
+        ConnectionError,
+        OSError,
+    ) as exc:
+        logger.warning(
+            "Firestore read failed for meal_plans/%s; using local fallback: %s",
+            clean_id,
+            exc,
+        )
+        return None
+    except Exception as exc:
+        logger.warning(
+            "Unexpected error reading meal_plans/%s from Firestore: %s",
+            clean_id,
+            exc,
+        )
+        return None
+
+
+def save_meal_plan_to_firestore(
+    plan_id: str,
+    plan_data: dict[str, Any],
+    timeout: float = DEFAULT_FIRESTORE_TIMEOUT,
+) -> bool:
+    """Write or merge a meal plan document into ``meal_plans`` keyed by ``plan_id``.
+
+    Args:
+        plan_id: Meal plan identifier serving as the Firestore document ID.
+        plan_data: Serialized ``MealPlan`` dictionary.
+        timeout: Maximum seconds to wait for the Firestore RPC.
+
+    Returns:
+        ``True`` if written to Firestore successfully, ``False`` on fallback.
+    """
+    clean_id = plan_id.strip()
+    if not clean_id:
+        return False
+
+    client = get_firestore_client()
+    if client is None:
+        return False
+
+    payload = {
+        **plan_data,
+        "plan_id": clean_id,
+        "updated_at": datetime.now(timezone.utc).isoformat(),  # noqa: UP017
+    }
+    try:
+        doc_ref = client.collection(MEAL_PLANS_COLLECTION).document(clean_id)
+        doc_ref.set(payload, merge=True, timeout=timeout)
+        return True
+    except (
+        auth_exceptions.GoogleAuthError,
+        gcp_exceptions.GoogleAPICallError,
+        gcp_exceptions.RetryError,
+        TimeoutError,
+        ConnectionError,
+        OSError,
+    ) as exc:
+        logger.warning(
+            "Firestore write failed for meal_plans/%s; using local fallback: %s",
+            clean_id,
+            exc,
+        )
+        return False
+    except Exception as exc:
+        logger.warning(
+            "Unexpected error writing meal_plans/%s to Firestore: %s",
+            clean_id,
+            exc,
+        )
+        return False
+
+
+def update_meal_plan_status_in_firestore(
+    plan_id: str,
+    status: str,
+    timeout: float = DEFAULT_FIRESTORE_TIMEOUT,
+) -> bool:
+    """Update a meal plan's HITL status (e.g. ``'confirmed'``) in Firestore.
+
+    Args:
+        plan_id: Meal plan identifier in ``meal_plans``.
+        status: Target status value (``'draft'`` or ``'confirmed'``).
+        timeout: Maximum seconds to wait for the Firestore RPC.
+
+    Returns:
+        ``True`` if updated in Firestore, ``False`` on fallback.
+    """
+    clean_id = plan_id.strip()
+    if not clean_id:
+        return False
+
+    client = get_firestore_client()
+    if client is None:
+        return False
+
+    payload = {
+        "plan_id": clean_id,
+        "status": status,
+        "updated_at": datetime.now(timezone.utc).isoformat(),  # noqa: UP017
+    }
+    try:
+        doc_ref = client.collection(MEAL_PLANS_COLLECTION).document(clean_id)
+        doc_ref.set(payload, merge=True, timeout=timeout)
+        return True
+    except (
+        auth_exceptions.GoogleAuthError,
+        gcp_exceptions.GoogleAPICallError,
+        gcp_exceptions.RetryError,
+        TimeoutError,
+        ConnectionError,
+        OSError,
+    ) as exc:
+        logger.warning(
+            "Firestore status update failed for meal_plans/%s: %s",
+            clean_id,
+            exc,
+        )
+        return False
+    except Exception as exc:
+        logger.warning(
+            "Unexpected error updating meal_plans/%s status in Firestore: %s",
             clean_id,
             exc,
         )

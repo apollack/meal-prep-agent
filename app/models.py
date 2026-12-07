@@ -16,6 +16,9 @@
 
 from __future__ import annotations
 
+import uuid
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
@@ -159,10 +162,19 @@ class GroceryItem(BaseModel):
 
 
 class MealPlan(BaseModel):
-    """A curated household meal plan pairing recipes with aggregated nutrition."""
+    """A curated household meal plan with HITL approval status and macro totals."""
 
     model_config = ConfigDict(extra="ignore")
 
+    plan_id: str = Field(
+        default_factory=lambda: f"plan_{uuid.uuid4().hex[:8]}",
+        min_length=1,
+        description="Unique meal plan identifier.",
+    )
+    status: Literal["draft", "confirmed"] = Field(
+        default="draft",
+        description="HITL approval status; defaults to 'draft' until approved.",
+    )
     user_id: str = Field(default="default", min_length=1)
     household_size: int = Field(default=2, ge=1)
     dietary_focus: str = Field(default="low-carb")
