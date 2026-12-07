@@ -25,8 +25,9 @@ from typing import Any
 
 from dotenv import load_dotenv
 from google import genai
-from google.adk.agents import Agent
+from google.adk.agents import Agent, BaseAgent
 from google.adk.agents.callback_context import CallbackContext
+from google.adk.agents.invocation_context import InvocationContext
 from google.adk.apps import App
 from google.adk.memory import InMemoryMemoryService
 from google.adk.models import Gemini
@@ -39,6 +40,13 @@ from google.adk.tools import BaseTool, ToolContext
 from google.genai import types
 
 from app.models import MealPlan, Recipe, UserProfile
+from app.telemetry import (
+    TraceContext,
+    configure_structured_logging,
+    emit_structured_log,
+    log_intent_outcome,
+    sanitize_pii,
+)
 from app.tools import (
     HITL_APPROVAL_PROMPT,
     AllergenGuardrail,
@@ -60,6 +68,7 @@ from app.tools import (
 )
 
 load_dotenv()
+configure_structured_logging()
 
 logger = logging.getLogger(__name__)
 
@@ -350,12 +359,197 @@ def _try_extract_json_object(text: str) -> tuple[str, dict[str, Any], str] | Non
     return None
 
 
+def _emit_meal_planning_intent_outcome(
+    trace_id: str | None,
+    user_prompt: str,
+    state: Any,
+    *,
+    guardrail_passed: bool = True,
+    allergen_self_corrected: bool = False,
+) -> dict[str, Any] | None:
+    """Log ``intent_vs_outcome`` when a turn involves meal planning or recipe search."""
+    profile = _resolve_active_profile(state)
+    current_plan = (
+        state.get("current_meal_plan")
+        if state is not None and hasattr(state, "get")
+        else None
+    )
+    last_search = (
+        state.get("last_recipe_search")
+        if state is not None and hasattr(state, "get")
+        else None
+    )
+    routed_target = classify_routing_target(user_prompt)
+
+    is_meal_planning_turn = (
+        routed_target == "RecipeSpecialist"
+        or isinstance(current_plan, dict)
+        or isinstance(last_search, dict)
+    )
+    if not is_meal_planning_turn:
+        return None
+
+    recipes_generated: list[str] = []
+    plan_id: str | None = None
+    plan_status = "none"
+    if isinstance(current_plan, dict):
+        plan_id = str(current_plan.get("plan_id") or "")
+        plan_status = str(current_plan.get("status") or "draft")
+        for r in current_plan.get("recipes", []):
+            if isinstance(r, dict) and r.get("name"):
+                recipes_generated.append(str(r["name"]))
+    elif isinstance(last_search, dict):
+        recipes_generated = [str(rid) for rid in (last_search.get("matched_ids") or [])]
+
+    user_intent = {
+        "user_id": profile.user_id,
+        "prompt": sanitize_pii(user_prompt),
+        "routed_agent": routed_target,
+        "dietary_focus": profile.dietary_focus,
+        "allergies": profile.allergies,
+        "household_size": profile.household_size,
+        "target_daily_calories": profile.target_daily_calories,
+    }
+    executed_outcome = {
+        "plan_id": plan_id,
+        "plan_status": plan_status,
+        "recipes_generated": recipes_generated,
+        "guardrail_passed": guardrail_passed,
+        "allergen_self_corrected": allergen_self_corrected,
+    }
+    return log_intent_outcome(trace_id, user_intent, executed_outcome)
+
+
 class AllergenGuardrailPlugin(BasePlugin):
-    """ADK Runner plugin enforcing AllergenGuardrail self-correction and HITL gating."""
+    """ADK Runner plugin enforcing AllergenGuardrail, HITL gating, and distributed tracing."""
 
     def __init__(self, name: str = "allergen_guardrail_plugin") -> None:
         """Initialize the AllergenGuardrailPlugin."""
         super().__init__(name=name)
+        self._invocation_spans: dict[str, TraceContext] = {}
+        self._agent_spans: dict[tuple[str, str], TraceContext] = {}
+        self._invocation_prompts: dict[str, str] = {}
+        self._self_corrected_invocations: set[str] = set()
+        self._logged_intent_invocations: set[str] = set()
+
+    async def on_user_message_callback(
+        self,
+        *,
+        invocation_context: InvocationContext,
+        user_message: types.Content,
+    ) -> types.Content | None:
+        """Capture sanitized user prompt text at the start of an invocation."""
+        inv_id = getattr(invocation_context, "invocation_id", "") or "default_inv"
+        texts = [
+            part.text.strip()
+            for part in (user_message.parts or [])
+            if part.text and part.text.strip()
+        ]
+        self._invocation_prompts[inv_id] = sanitize_pii(" ".join(texts))
+        return None
+
+    async def before_run_callback(
+        self,
+        *,
+        invocation_context: InvocationContext,
+    ) -> types.Content | None:
+        """Open a distributed ``TraceContext`` span wrapping the chat invocation."""
+        inv_id = getattr(invocation_context, "invocation_id", "") or "default_inv"
+        prompt_preview = self._invocation_prompts.get(inv_id, "")
+        span = TraceContext(
+            "runner.chat_invocation",
+            event_type="chat_invocation_span",
+            metadata={
+                "invocation_id": inv_id,
+                "prompt": prompt_preview,
+            },
+        )
+        span.start()
+        self._invocation_spans[inv_id] = span
+        return None
+
+    async def before_agent_callback(
+        self,
+        *,
+        agent: BaseAgent,
+        callback_context: CallbackContext,
+    ) -> types.Content | None:
+        """Open a child ``TraceContext`` span for each agent (MealCoordinator / RecipeSpecialist)."""
+        inv_id = getattr(callback_context, "invocation_id", "") or "default_inv"
+        parent_span = self._invocation_spans.get(inv_id)
+        span = TraceContext(
+            f"agent.{agent.name}",
+            trace_id=parent_span.trace_id if parent_span else None,
+            event_type="agent_span",
+            metadata={"agent_name": agent.name, "invocation_id": inv_id},
+        )
+        span.start()
+        self._agent_spans[(inv_id, agent.name)] = span
+        return None
+
+    async def after_agent_callback(
+        self,
+        *,
+        agent: BaseAgent,
+        callback_context: CallbackContext,
+    ) -> types.Content | None:
+        """Finish the active agent span and record execution latency."""
+        inv_id = getattr(callback_context, "invocation_id", "") or "default_inv"
+        span = self._agent_spans.pop((inv_id, agent.name), None)
+        if span is not None:
+            span.finish()
+        return None
+
+    async def after_run_callback(
+        self,
+        *,
+        invocation_context: InvocationContext,
+    ) -> None:
+        """Emit ``intent_vs_outcome`` telemetry and close the invocation ``TraceContext``."""
+        inv_id = getattr(invocation_context, "invocation_id", "") or "default_inv"
+        for key in [k for k in self._agent_spans if k[0] == inv_id]:
+            orphan = self._agent_spans.pop(key, None)
+            if orphan is not None:
+                orphan.finish()
+
+        inv_span = self._invocation_spans.pop(inv_id, None)
+        trace_id = inv_span.trace_id if inv_span is not None else None
+        prompt_text = self._invocation_prompts.pop(inv_id, "")
+        was_corrected = inv_id in self._self_corrected_invocations
+        self._self_corrected_invocations.discard(inv_id)
+
+        session = getattr(invocation_context, "session", None)
+        session_state = getattr(session, "state", None)
+        logged = _emit_meal_planning_intent_outcome(
+            trace_id,
+            prompt_text,
+            session_state,
+            guardrail_passed=True,
+            allergen_self_corrected=was_corrected,
+        )
+        if logged is not None:
+            self._logged_intent_invocations.add(inv_id)
+
+        if inv_span is not None:
+            inv_span.finish()
+
+    async def on_run_error_callback(
+        self,
+        *,
+        invocation_context: InvocationContext,
+        error: Exception,
+    ) -> None:
+        """Close open spans cleanly with error status if an invocation raises."""
+        inv_id = getattr(invocation_context, "invocation_id", "") or "default_inv"
+        for key in [k for k in self._agent_spans if k[0] == inv_id]:
+            orphan = self._agent_spans.pop(key, None)
+            if orphan is not None:
+                orphan.finish(type(error), error)
+        inv_span = self._invocation_spans.pop(inv_id, None)
+        self._invocation_prompts.pop(inv_id, None)
+        self._self_corrected_invocations.discard(inv_id)
+        if inv_span is not None:
+            inv_span.finish(type(error), error)
 
     async def before_tool_callback(
         self,
@@ -369,6 +563,11 @@ class AllergenGuardrailPlugin(BasePlugin):
             draft_inv = tool_context.state.get("draft_created_invocation_id")
             curr_inv = getattr(tool_context, "invocation_id", None)
             if draft_inv and curr_inv and draft_inv == curr_inv:
+                emit_structured_log(
+                    "hitl_gate_blocked",
+                    {"tool": tool.name, "invocation_id": curr_inv},
+                    message="Blocked same-turn approve_meal_plan before human review.",
+                )
                 return {
                     "status": "error",
                     "blocked": True,
@@ -401,6 +600,10 @@ class AllergenGuardrailPlugin(BasePlugin):
         check = AllergenGuardrail(result, profile)
         if check["is_safe"]:
             return None
+
+        inv_id = getattr(tool_context, "invocation_id", "") or ""
+        if inv_id:
+            self._self_corrected_invocations.add(inv_id)
 
         corrected = await asyncio.to_thread(
             run_allergen_guardrail_loop,
@@ -811,41 +1014,63 @@ async def handle_chat_turn(
     session_id: str | None = None,
     session_service: BaseSessionService | None = None,
 ) -> tuple[str, str]:
-    """Run a single chat turn through the ADK Runner with routing and guardrails."""
-    svc = session_service or InMemorySessionService()
-    if session_id is None:
-        session = await svc.create_session(app_name=app.name, user_id=user_id)
-        active_session_id = session.id
-    else:
-        existing = await svc.get_session(
-            app_name=app.name, user_id=user_id, session_id=session_id
-        )
-        if existing is None:
-            session = await svc.create_session(
-                app_name=app.name, user_id=user_id, session_id=session_id
-            )
+    """Run a single chat turn wrapped in ``TraceContext`` with ``intent_vs_outcome`` logging."""
+    sanitized_prompt = sanitize_pii(user_message)
+    async with TraceContext(
+        "agent.handle_chat_turn",
+        event_type="chat_turn_span",
+        metadata={"user_id": sanitize_pii(user_id), "prompt": sanitized_prompt},
+    ) as root_span:
+        svc = session_service or InMemorySessionService()
+        if session_id is None:
+            session = await svc.create_session(app_name=app.name, user_id=user_id)
             active_session_id = session.id
         else:
-            active_session_id = existing.id
+            existing = await svc.get_session(
+                app_name=app.name, user_id=user_id, session_id=session_id
+            )
+            if existing is None:
+                session = await svc.create_session(
+                    app_name=app.name, user_id=user_id, session_id=session_id
+                )
+                active_session_id = session.id
+            else:
+                active_session_id = existing.id
 
-    runner = Runner(
-        app=app,
-        session_service=svc,
-        memory_service=memory_service,
-    )
-    reply_chunks: list[str] = []
-    async for event in runner.run_async(
-        user_id=user_id,
-        session_id=active_session_id,
-        new_message=types.Content(
-            role="user", parts=[types.Part.from_text(text=user_message)]
-        ),
-    ):
-        if event.is_final_response() and event.content and event.content.parts:
-            for part in event.content.parts:
-                if part.text:
-                    reply_chunks.append(part.text)
-    return "".join(reply_chunks).strip(), active_session_id
+        runner = Runner(
+            app=app,
+            session_service=svc,
+            memory_service=memory_service,
+        )
+        reply_chunks: list[str] = []
+        last_inv_id = ""
+        async for event in runner.run_async(
+            user_id=user_id,
+            session_id=active_session_id,
+            new_message=types.Content(
+                role="user", parts=[types.Part.from_text(text=user_message)]
+            ),
+        ):
+            if getattr(event, "invocation_id", None):
+                last_inv_id = str(event.invocation_id)
+            if event.is_final_response() and event.content and event.content.parts:
+                for part in event.content.parts:
+                    if part.text:
+                        reply_chunks.append(part.text)
+
+        if last_inv_id not in allergen_guardrail_plugin._logged_intent_invocations:
+            final_session = await svc.get_session(
+                app_name=app.name, user_id=user_id, session_id=active_session_id
+            )
+            _emit_meal_planning_intent_outcome(
+                root_span.trace_id,
+                sanitized_prompt,
+                getattr(final_session, "state", None),
+            )
+        else:
+            allergen_guardrail_plugin._logged_intent_invocations.discard(last_inv_id)
+
+        return "".join(reply_chunks).strip(), active_session_id
 
 
 __all__ = [
@@ -863,6 +1088,7 @@ __all__ = [
     "AllergenGuardrailPlugin",
     "MealCoordinator",
     "RecipeSpecialist",
+    "TraceContext",
     "allergen_guardrail",
     "allergen_guardrail_after_model_callback",
     "allergen_guardrail_plugin",
@@ -875,12 +1101,14 @@ __all__ = [
     "confirm_meal_plan",
     "handle_chat_turn",
     "load_user_memory_callback",
+    "log_intent_outcome",
     "meal_coordinator",
     "memory_service",
     "recipe_specialist",
     "regenerate_safe_payload_with_specialist",
     "root_agent",
     "run_allergen_guardrail_loop",
+    "sanitize_pii",
     "save_session_memory_callback",
     "schedule_analytics_consolidation",
     "summarize_turns_with_gemini",

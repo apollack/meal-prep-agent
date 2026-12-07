@@ -17,7 +17,9 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -60,6 +62,13 @@ from app.models import (
     PantryItem,
     Recipe,
     UserProfile,
+)
+from app.telemetry import (
+    REDACTED_TOKEN,
+    TraceContext,
+    configure_structured_logging,
+    log_intent_outcome,
+    sanitize_pii,
 )
 from app.tools import (
     async_consolidate_analytics,
@@ -495,3 +504,42 @@ def test_multi_agent_routing_and_allergen_guardrail() -> None:
     assert fixed["is_safe"] is True
     assert fixed["self_corrected"] is True
     assert fixed["payload"]["ingredients"][0]["name"] == "coconut milk"
+
+
+def test_observability_json_pii_tracing_and_intent_outcome() -> None:
+    """Verify structured JSON logging, PII scrubbing, TraceContext latency, and intent-outcome logs."""
+    stream = io.StringIO()
+    configure_structured_logging(stream=stream)
+    try:
+        assert sanitize_pii("Email a@b.com or call 555-123-4567") == (
+            f"Email {REDACTED_TOKEN} or call {REDACTED_TOKEN}"
+        )
+        with TraceContext("unit.root_span") as root_span:
+            time.sleep(0.002)
+            with TraceContext("unit.child_span") as child_span:
+                log_intent_outcome(
+                    child_span.trace_id,
+                    {"dietary_focus": "low-carb", "requested_meal_count": 1},
+                    {
+                        "recipes_generated": [
+                            "Lemon Herb Grilled Salmon with Asparagus"
+                        ],
+                        "guardrail_passed": True,
+                    },
+                )
+
+        assert child_span.trace_id == root_span.trace_id
+        assert child_span.parent_span_id == root_span.span_id
+        assert root_span.latency_ms > 0.0
+
+        records = [
+            json.loads(ln) for ln in stream.getvalue().splitlines() if ln.strip()
+        ]
+        assert any(r["event_type"] == "intent_vs_outcome" for r in records)
+        assert all(
+            {"timestamp", "level", "trace_id", "span_id", "event_type", "payload"}
+            <= set(r.keys())
+            for r in records
+        )
+    finally:
+        configure_structured_logging()

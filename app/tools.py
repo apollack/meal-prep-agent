@@ -49,6 +49,7 @@ from app.models import (
     Recipe,
     UserProfile,
 )
+from app.telemetry import emit_structured_log, sanitize_pii, traced_tool
 
 logger = logging.getLogger(__name__)
 
@@ -434,8 +435,19 @@ def AllergenGuardrail(
                     }
                 )
 
+    is_safe = len(violations) == 0
+    emit_structured_log(
+        "allergen_guardrail_check",
+        {
+            "is_safe": is_safe,
+            "checked_allergies": sorted(blocked_allergens),
+            "violation_count": len(violations),
+            "violations": violations,
+        },
+        message=f"AllergenGuardrail evaluated payload: is_safe={is_safe}",
+    )
     return {
-        "is_safe": len(violations) == 0,
+        "is_safe": is_safe,
         "violations": violations,
         "checked_allergies": sorted(blocked_allergens),
         "payload": payload_dict,
@@ -699,6 +711,7 @@ def _recipe_matches_query(recipe: Recipe, query: str) -> bool:
     return all(token in searchable for token in tokens)
 
 
+@traced_tool
 def search_recipes(
     query: str = "",
     dietary_tags: list[str] | None = None,
@@ -789,6 +802,7 @@ def search_recipes(
     }
 
 
+@traced_tool
 def create_custom_recipe(
     name: str,
     ingredients: list[dict[str, Any]],
@@ -891,6 +905,7 @@ def create_custom_recipe(
     }
 
 
+@traced_tool
 def check_pantry_inventory(
     user_id: str = "default",
     category_filter: str | None = None,
@@ -962,6 +977,7 @@ def check_pantry_inventory(
     }
 
 
+@traced_tool
 def calculate_nutrition_summary(
     recipe_ids: list[str],
     household_size: int = 2,
@@ -1130,6 +1146,7 @@ def get_stored_meal_plan(
     return None
 
 
+@traced_tool
 def create_draft_meal_plan(
     recipe_ids: list[str],
     household_size: int = 2,
@@ -1255,6 +1272,7 @@ def create_draft_meal_plan(
     }
 
 
+@traced_tool
 def approve_meal_plan(
     plan_id: str,
     user_id: str = "default",
@@ -1321,6 +1339,7 @@ def approve_meal_plan(
     }
 
 
+@traced_tool
 def generate_grocery_list(
     recipe_ids: list[str] | None = None,
     household_size: int = 2,
@@ -1536,6 +1555,7 @@ def generate_grocery_list(
     }
 
 
+@traced_tool
 def save_user_preferences(
     user_id: str = "default",
     dietary_focus: str | None = None,
@@ -1730,7 +1750,7 @@ def _write_analytics_audit_file(
         audit_path or ANALYTICS_LOG_PATH,
         Path(tempfile.gettempdir()) / "meal_prep_user_analytics.log",
     ]
-    line = f"{analytics_entry['summary']}\n"
+    line = f"{sanitize_pii(analytics_entry['summary'])}\n"
     with _AUDIT_LOG_LOCK:
         for candidate in target_paths:
             try:
@@ -1757,6 +1777,7 @@ def _persist_analytics_sync(
     return "memory_only", None
 
 
+@traced_tool
 async def async_consolidate_analytics(
     user_id: str,
     meal_plan: MealPlan | dict[str, Any],
@@ -1809,6 +1830,7 @@ def schedule_analytics_consolidation(
     return task
 
 
+@traced_tool
 def confirm_meal_plan(
     recipe_ids: list[str],
     household_size: int = 2,

@@ -10,7 +10,8 @@ meal-prep-agent/
 │   ├── agent.py          # MealCoordinator (gemini-3.8-flash), RecipeSpecialist (gemini-4-hydrogen), AllergenGuardrailPlugin, & compaction
 │   ├── database.py       # ADC-backed Firestore client & helpers (pantry, user_profiles, meal_plans, user_analytics)
 │   ├── models.py         # Pydantic v2 models (MealPlan with default status='draft', Recipe, UserProfile, GroceryItem, etc.)
-│   ├── tools.py          # ADK tools, AllergenGuardrail, HITL approve_meal_plan gate, & async_consolidate_analytics
+│   ├── telemetry.py      # Structured JSON logging, regex PII redaction filter, TraceContext spans, & intent-vs-outcome logger
+│   ├── tools.py          # Span-traced ADK tools, AllergenGuardrail, HITL approve_meal_plan gate, & async_consolidate_analytics
 │   ├── fast_api_app.py   # FastAPI + A2A + Agent Runtime Playground routes
 │   └── app_utils/        # Managed session, artifact, A2A, and Reasoning Engine adapters
 ├── data/

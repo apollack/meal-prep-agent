@@ -17,7 +17,10 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
+import logging
+import time
 from collections.abc import Iterator
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -44,10 +47,20 @@ from app.agent import (
     run_allergen_guardrail_loop,
 )
 from app.models import MealPlan, UserProfile
+from app.telemetry import (
+    REDACTED_TOKEN,
+    PIIRedactionFilter,
+    TraceContext,
+    configure_structured_logging,
+    emit_structured_log,
+    log_intent_outcome,
+    sanitize_pii,
+)
 from app.tools import (
     create_custom_recipe,
     create_draft_meal_plan,
     generate_grocery_list,
+    search_recipes,
 )
 
 
@@ -391,3 +404,153 @@ def test_hitl_meal_plan_status_gate_and_firestore_approval() -> None:
         assert unlocked["plan_status"] == "confirmed"
         assert unlocked["total_items_to_buy"] >= 2
         assert "Meat & Seafood" in unlocked["items_by_aisle"]
+
+
+def test_telemetry_structured_json_logging_format() -> None:
+    """Verify app/telemetry.py formats log records as valid JSON with required keys."""
+    stream = io.StringIO()
+    configure_structured_logging(level=logging.INFO, stream=stream)
+    try:
+        emit_structured_log(
+            "custom_check",
+            {"recipes_checked": 3, "diet": "low-carb"},
+            message="Checked recipe candidates.",
+            trace_id="trace_abc123",
+            span_id="span_def456",
+        )
+        lines = [ln for ln in stream.getvalue().splitlines() if ln.strip()]
+        assert len(lines) >= 1
+        parsed = json.loads(lines[-1])
+        assert "timestamp" in parsed
+        assert parsed["level"] == "INFO"
+        assert parsed["trace_id"] == "trace_abc123"
+        assert parsed["span_id"] == "span_def456"
+        assert parsed["event_type"] == "custom_check"
+        assert parsed["payload"] == {"recipes_checked": 3, "diet": "low-carb"}
+    finally:
+        configure_structured_logging()
+
+
+def test_pii_redaction_filter_scrubs_emails_phones_addresses_and_cards() -> None:
+    """Verify PIIRedactionFilter and sanitize_pii scrub PII without breaking recipe data."""
+    raw_sample = (
+        "Deliver to chef.alex@example.com or call (555) 867-5309 / +1-415-555-0199 "
+        "at 742 Evergreen Terrace, Apt 4B, billing card 4111-1111-1111-1111 for rec_001."
+    )
+    scrubbed = sanitize_pii(raw_sample)
+    assert "chef.alex@example.com" not in scrubbed
+    assert "867-5309" not in scrubbed
+    assert "415-555-0199" not in scrubbed
+    assert "742 Evergreen Terrace" not in scrubbed
+    assert "4111-1111-1111-1111" not in scrubbed
+    assert REDACTED_TOKEN in scrubbed
+    # Non-PII identifiers and dates must stay intact
+    assert "rec_001" in scrubbed
+    assert sanitize_pii("Exp: 2026-12-20, 340.0 g") == "Exp: 2026-12-20, 340.0 g"
+
+    # Verify root logger and JSON handler both carry PIIRedactionFilter and redact JSON output
+    stream = io.StringIO()
+    tel_logger = configure_structured_logging(stream=stream)
+    try:
+        assert any(
+            isinstance(f, PIIRedactionFilter) for f in logging.getLogger().filters
+        )
+        assert any(isinstance(f, PIIRedactionFilter) for f in tel_logger.filters)
+
+        emit_structured_log(
+            "user_contact_test",
+            {
+                "email": "jane.doe@domain.org",
+                "phone": "555-234-5678",
+                "address": "1600 Amphitheatre Pkwy, Mountain View, CA 94043",
+            },
+            message="Contact jane.doe@domain.org at (555) 234-5678",
+        )
+        record = json.loads(stream.getvalue().strip().splitlines()[-1])
+        assert record["payload"]["email"] == REDACTED_TOKEN
+        assert record["payload"]["phone"] == REDACTED_TOKEN
+        assert record["payload"]["address"] == REDACTED_TOKEN
+        assert "jane.doe@domain.org" not in record["message"]
+        assert "555) 234-5678" not in record["message"]
+    finally:
+        configure_structured_logging()
+
+
+def test_trace_context_latency_and_parent_span_propagation() -> None:
+    """Verify TraceContext generates trace/span IDs, captures latency_ms, and propagates parents."""
+    stream = io.StringIO()
+    configure_structured_logging(stream=stream)
+    try:
+        with TraceContext(
+            "agent.MealCoordinator", event_type="agent_span"
+        ) as parent_span:
+            time.sleep(0.005)
+            with TraceContext(
+                "agent.RecipeSpecialist", event_type="agent_span"
+            ) as child_span:
+                search_res = search_recipes(
+                    query="salmon",
+                    dietary_tags=["low-carb"],
+                    excluded_allergens=["peanuts"],
+                )
+                assert search_res["status"] == "success"
+
+        assert len(parent_span.trace_id) == 32
+        assert len(parent_span.span_id) == 16
+        assert parent_span.parent_span_id is None
+        assert parent_span.latency_ms >= 3.0
+
+        # Child span inherits trace_id and points parent_span_id to parent_span.span_id
+        assert child_span.trace_id == parent_span.trace_id
+        assert child_span.parent_span_id == parent_span.span_id
+        assert child_span.span_id != parent_span.span_id
+        assert child_span.latency_ms >= 0.0
+
+        logged_records = [
+            json.loads(line) for line in stream.getvalue().splitlines() if line.strip()
+        ]
+        tool_logs = [r for r in logged_records if r["event_type"] == "tool_execution"]
+        assert len(tool_logs) >= 1
+        assert tool_logs[0]["trace_id"] == parent_span.trace_id
+        assert tool_logs[0]["parent_span_id"] == child_span.span_id
+        assert tool_logs[0]["payload"]["tool_name"] == "search_recipes"
+    finally:
+        configure_structured_logging()
+
+
+def test_intent_vs_outcome_structured_logger() -> None:
+    """Verify log_intent_outcome emits structured comparison records with PII scrubbing."""
+    stream = io.StringIO()
+    configure_structured_logging(stream=stream)
+    try:
+        emitted = log_intent_outcome(
+            "trace_meal_99",
+            {
+                "user_id": "chef@example.com",
+                "dietary_focus": "low-carb",
+                "allergies": ["peanuts"],
+                "requested_meal_count": 2,
+            },
+            {
+                "plan_id": "plan_01",
+                "plan_status": "draft",
+                "recipes_generated": [
+                    "Lemon Herb Grilled Salmon with Asparagus",
+                    "Chipotle Steak Fajita Cauliflower Rice Skillet",
+                ],
+                "guardrail_passed": True,
+                "allergen_self_corrected": False,
+            },
+        )
+        assert emitted["event_type"] == "intent_vs_outcome"
+        assert emitted["trace_id"] == "trace_meal_99"
+        assert emitted["payload"]["user_intent"]["user_id"] == REDACTED_TOKEN
+        assert emitted["payload"]["comparison"]["goal_satisfied"] is True
+        assert emitted["payload"]["comparison"]["generated_recipe_count"] == 2
+
+        raw_json = json.loads(stream.getvalue().strip().splitlines()[-1])
+        assert raw_json["event_type"] == "intent_vs_outcome"
+        assert raw_json["trace_id"] == "trace_meal_99"
+        assert "chef@example.com" not in json.dumps(raw_json)
+    finally:
+        configure_structured_logging()
